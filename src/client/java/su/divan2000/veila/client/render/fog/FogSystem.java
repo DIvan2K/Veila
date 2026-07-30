@@ -114,13 +114,6 @@ public final class FogSystem {
         originChunkX = newOriginChunkX;
         originChunkZ = newOriginChunkZ;
 
-        FogChunkStreamer.update(
-                oldOriginChunkX,
-                oldOriginChunkZ,
-                originChunkX,
-                originChunkZ
-        );
-
         ringChunkOffsetX =
                 Math.floorMod(originChunkX,
                         FogWorldVolume.CHUNKS_X);
@@ -128,6 +121,13 @@ public final class FogSystem {
         ringChunkOffsetZ =
                 Math.floorMod(originChunkZ,
                         FogWorldVolume.CHUNKS_Z);
+
+        FogChunkStreamer.update(
+                oldOriginChunkX,
+                oldOriginChunkZ,
+                originChunkX,
+                originChunkZ
+        );
     }
 
     public static int originChunkX() {

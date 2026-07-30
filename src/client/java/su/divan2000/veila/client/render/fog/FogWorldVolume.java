@@ -160,22 +160,13 @@ public final class FogWorldVolume {
             int textureChunkZ,
             FloatBuffer data
     ) {
-
-
-        GL13.glActiveTexture(GL13.GL_TEXTURE0);
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
+
+        // Сбрасываем ВСЕ pixel store параметры, которые мог оставить Minecraft
         GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
-
-        System.out.println(
-                data.remaining()
-        );
-
-
-        int error = GL11.glGetError();
-
-        if (error != GL11.GL_NO_ERROR) {
-            System.out.println("GL BEFORE = " + error);
-        }
+        GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
+        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
+        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0);
 
         GL30.glTexSubImage3D(
                 GL12.GL_TEXTURE_3D,
@@ -193,12 +184,6 @@ public final class FogWorldVolume {
                 GL11.GL_FLOAT,
                 data
         );
-
-        error = GL11.glGetError();
-
-        if (error != GL11.GL_NO_ERROR) {
-            System.out.println("GL AFTER = " + error);
-        }
 
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
     }

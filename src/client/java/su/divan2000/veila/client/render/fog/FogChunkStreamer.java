@@ -163,15 +163,6 @@ public final class FogChunkStreamer {
                         FogWorldVolume.CHUNKS_Z
                 );
 
-
-        System.out.println(
-                worldChunkX + " " +
-                        worldChunkZ + " -> " +
-                        physicalChunkX + " " +
-                        physicalChunkZ
-        );
-
-
         FogWorldVolume.uploadChunk(
                 physicalChunkX,
                 physicalChunkZ,
