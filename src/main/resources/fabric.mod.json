@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "veila",
   "version": "${version}",
+  "accessWidener": "veila.accesswidener",
 
   "name": "Veila",
   "description": "",

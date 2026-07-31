@@ -2,8 +2,6 @@ package su.divan2000.veila.client.render.fog;
 
 import net.minecraft.client.MinecraftClient;
 
-import java.nio.FloatBuffer;
-
 public final class FogSystem {
 
     private static boolean initialized;
@@ -17,12 +15,6 @@ public final class FogSystem {
     private FogSystem() {
     }
 
-    /*
-     * Вызывается в начале render()
-     *
-     * Только Render Thread.
-     */
-
     public static void beginRender() {
 
         if (!initialized) {
@@ -30,62 +22,21 @@ public final class FogSystem {
         }
 
         updateWindow();
-    }
 
-    /*
-     * Вызывается каждый client tick.
-     *
-     * Пока пусто.
-     */
+        // Всегда копируем готовые данные в текстуру
+        FogChunkStreamer.uploadReadyData();
+
+        // Всегда обрабатываем изменения блоков
+        FogChunkStreamer.processBlockChanges();
+    }
 
     public static void tick() {
-
+        FogChunkStreamer.processPending();
     }
-
-    /*
-     * Инициализация всей системы.
-     */
 
     private static void initialize() {
-
         FogWorldVolume.init();
-
         initialized = true;
-    }
-
-    /*
-     * Пока просто заполняем весь объём
-     * тестовыми чанками.
-     */
-
-    private static void fillTestVolume() {
-
-        for (int chunkZ = 0;
-             chunkZ < FogWorldVolume.CHUNKS_Z;
-             chunkZ++) {
-
-            for (int chunkX = 0;
-                 chunkX < FogWorldVolume.CHUNKS_X;
-                 chunkX++) {
-
-                FloatBuffer buffer =
-                        FogWorldVolume.chunkBuffer();
-
-                FogChunkProvider.fillChunk(
-                        originChunkX + chunkX,
-                        originChunkZ + chunkZ,
-                        buffer
-                );
-
-                buffer.flip();
-
-                FogWorldVolume.uploadChunk(
-                        chunkX,
-                        chunkZ,
-                        buffer
-                );
-            }
-        }
     }
 
     private static void updateWindow() {
@@ -126,7 +77,9 @@ public final class FogSystem {
                 oldOriginChunkX,
                 oldOriginChunkZ,
                 originChunkX,
-                originChunkZ
+                originChunkZ,
+                ringChunkOffsetX,
+                ringChunkOffsetZ
         );
     }
 

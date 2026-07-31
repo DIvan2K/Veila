@@ -43,12 +43,21 @@ public final class FogWorldVolume {
      * 16 × 384 × 16
      */
 
+    private static final float[] ZEROS_ARRAY = new float[CHUNK_SIZE * SIZE_Y * CHUNK_SIZE];
+    static {
+        java.util.Arrays.fill(ZEROS_ARRAY, 0.0f);
+    }
+
     private static final FloatBuffer CHUNK_BUFFER =
             BufferUtils.createFloatBuffer(
                     CHUNK_SIZE *
                             SIZE_Y *
                             CHUNK_SIZE
             );
+
+
+    private static final FloatBuffer SINGLE_VOXEL_BUFFER =
+            BufferUtils.createFloatBuffer(1);
 
     private FogWorldVolume() {
     }
@@ -93,7 +102,7 @@ public final class FogWorldVolume {
         GL11.glTexParameteri(
                 GL12.GL_TEXTURE_3D,
                 GL12.GL_TEXTURE_WRAP_S,
-                GL12.GL_CLAMP_TO_EDGE
+                GL12.GL_REPEAT
         );
 
         GL11.glTexParameteri(
@@ -105,7 +114,7 @@ public final class FogWorldVolume {
         GL11.glTexParameteri(
                 GL12.GL_TEXTURE_3D,
                 GL12.GL_TEXTURE_WRAP_R,
-                GL12.GL_CLAMP_TO_EDGE
+                GL12.GL_REPEAT
         );
 
         GL11.glBindTexture(
@@ -186,6 +195,58 @@ public final class FogWorldVolume {
         );
 
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
+    }
+
+    public static void updateSingleVoxel(
+            int textureChunkX,
+            int textureChunkZ,
+            int localX,
+            int localY,
+            int localZ,
+            float value
+    ) {
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
+
+        SINGLE_VOXEL_BUFFER.clear();
+        SINGLE_VOXEL_BUFFER.put(value);
+        SINGLE_VOXEL_BUFFER.flip();
+
+        GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
+        GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
+        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
+        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0);
+
+        GL30.glTexSubImage3D(
+                GL12.GL_TEXTURE_3D,
+                0,
+                textureChunkX * CHUNK_SIZE + localX,
+                localY,
+                textureChunkZ * CHUNK_SIZE + localZ,
+                1, 1, 1,
+                GL11.GL_RED,
+                GL11.GL_FLOAT,
+                SINGLE_VOXEL_BUFFER
+        );
+
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
+    }
+
+    public static void uploadZeros(int textureChunkX, int textureChunkZ) {
+        FloatBuffer buffer = chunkBuffer();
+        buffer.put(ZEROS_ARRAY);
+        buffer.flip();
+        uploadChunk(textureChunkX, textureChunkZ, buffer);
+    }
+
+    public static void uploadChunkFromArray(
+            int textureChunkX,
+            int textureChunkZ,
+            float[] data
+    ) {
+        FloatBuffer buffer = chunkBuffer();
+        buffer.put(data);
+        buffer.flip();
+        uploadChunk(textureChunkX, textureChunkZ, buffer);
     }
 
     public static FloatBuffer chunkBuffer() {

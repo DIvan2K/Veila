@@ -1,58 +1,100 @@
 package su.divan2000.veila.client.render.fog;
 
-import java.nio.FloatBuffer;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.world.chunk.ChunkSection;
+import net.minecraft.world.chunk.WorldChunk;
+import net.minecraft.world.chunk.PalettedContainer;
+import java.util.Arrays;
 
 public final class FogChunkProvider {
-    static void fillChunk(
-            int chunkX,
-            int chunkZ,
-            FloatBuffer buffer
-    ) {
 
-        float density =
-                hash(chunkX, chunkZ);
+    public static boolean isChunkLoaded(int chunkX, int chunkZ) {
+        MinecraftClient client = MinecraftClient.getInstance();
 
-        for (int z = 0;
-             z < FogWorldVolume.CHUNK_SIZE;
-             z++) {
+        if (client.world == null) {
+            return false;
+        }
 
-            for (int y = 0;
-                 y < FogWorldVolume.SIZE_Y;
-                 y++) {
+        return client.world.getChunkManager().getWorldChunk(chunkX, chunkZ, false) != null;
+    }
 
-                int worldY =
-                        FogWorldVolume.MIN_Y + y;
-
-                float value =
-                        worldY < 70
-                                ? density
-                                : 0.0f;
-
-                for (int x = 0;
-                     x < FogWorldVolume.CHUNK_SIZE;
-                     x++) {
-
-                    buffer.put(value);
-                }
-            }
+    public static float computeVoxelValue(BlockState state) {
+        if (state.isOf(Blocks.POPPY)) {
+            return 0.2f;
+        } else if (state.isOf(Blocks.GRASS)) {
+            return 0.4f;
+        } else {
+            return 0.0f;
         }
     }
 
-    private static float hash(
-            int x,
-            int z
-    ) {
+    public static boolean fillChunkIntoArray(int chunkX, int chunkZ, float[] array) {
+        MinecraftClient client = MinecraftClient.getInstance();
 
-        int h = x * 73428767;
+        if (!isChunkLoaded(chunkX, chunkZ)) return false;
 
-        h ^= z * 912931;
+        WorldChunk chunk = client.world.getChunk(chunkX, chunkZ);
 
-        h ^= h >> 13;
+        ChunkSection[] sections = chunk.getSectionArray();
+        int bottomY = client.world.getBottomY();
+        int topYExclusive = bottomY + sections.length * 16;
 
-        h *= 1274126177;
+        int index = 0;
 
-        return ((h >>> 24) & 255)
-                / 255.0f
-                * 0.08f;
+        // Порядок циклов Z -> Y -> X критичен для glTexSubImage3D
+        for (int z = 0; z < FogWorldVolume.CHUNK_SIZE; z++) {
+            // Кэшируем секции и их состояние
+            int currentSectionIndex = -1;
+            ChunkSection currentSection = null;
+            PalettedContainer<BlockState> currentContainer = null;
+            boolean currentIsEmpty = false;
+
+            for (int y = 0; y < FogWorldVolume.SIZE_Y; y++) {
+                int worldY = FogWorldVolume.MIN_Y + y;
+
+                // За пределами мира (например, ниже -64)
+                if (worldY < bottomY || worldY >= topYExclusive) {
+                    Arrays.fill(array, index, index + FogWorldVolume.CHUNK_SIZE, 0.0f);
+                    index += FogWorldVolume.CHUNK_SIZE;
+                    continue;
+                }
+
+                int newSectionIndex = (worldY - bottomY) >> 4;
+                if (newSectionIndex != currentSectionIndex) {
+                    currentSectionIndex = newSectionIndex;
+                    currentSection = sections[currentSectionIndex];
+                    if (currentSection != null) {
+                        currentContainer = currentSection.getBlockStateContainer();
+                        currentIsEmpty = currentSection.isEmpty();
+                    } else {
+                        currentContainer = null;
+                        currentIsEmpty = true;
+                    }
+                }
+
+                int localY = worldY & 15;
+
+                // ОПТИМИЗАЦИЯ: Если текущая секция полностью пустая (только воздух)
+                if (currentIsEmpty) {
+                    Arrays.fill(array, index, index + FogWorldVolume.CHUNK_SIZE, 0.0f);
+                    index += FogWorldVolume.CHUNK_SIZE;
+                    continue;
+                }
+
+                // Предварительное вычисление базового индекса для строки Y и Z
+                // Формула локального индекса в секции 16x16x16: (y << 8) | (z << 4) | x
+                int baseIndex = (localY << 8) | (z << 4);
+
+                for (int x = 0; x < FogWorldVolume.CHUNK_SIZE; x++) {
+                    BlockState currentBlock = currentContainer.get(baseIndex | x);
+
+                    array[index++] = computeVoxelValue(currentBlock);
+                }
+            }
+        }
+
+        return true;
     }
 }
