@@ -61,6 +61,9 @@ public class GameRendererMixin {
             boolean tick,
             CallbackInfo ci
     ) {
-        FogSystem.beginRender();
+        net.minecraft.client.MinecraftClient client = net.minecraft.client.MinecraftClient.getInstance();
+        if (client.world != null && client.player != null) {
+            FogSystem.beginRender();
+        }
     }
 }

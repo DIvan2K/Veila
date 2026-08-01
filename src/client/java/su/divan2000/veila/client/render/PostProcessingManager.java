@@ -13,6 +13,7 @@ import su.divan2000.veila.client.gl.FullscreenQuad;
 import su.divan2000.veila.client.gl.GLProgram;
 import su.divan2000.veila.client.gl.GLShader;
 import su.divan2000.veila.client.gl.ResourceUtil;
+import su.divan2000.veila.client.render.fog.FogSimulationManager;
 import su.divan2000.veila.client.render.fog.FogSystem;
 import su.divan2000.veila.client.render.fog.FogWorldVolume;
 
@@ -154,7 +155,7 @@ public class PostProcessingManager {
 
         GL11.glBindTexture(
                 GL12.GL_TEXTURE_3D,
-                FogWorldVolume.getTexture()
+                FogSimulationManager.getCurrentDensityTexture()
         );
 
         GL20.glUniform1i(

@@ -242,6 +242,8 @@ public final class FogChunkStreamer {
         int physicalIndex = physicalZ * FogWorldVolume.CHUNKS_X + physicalX;
 
         FogWorldVolume.uploadZeros(physicalX, physicalZ);
+        FogDensityTextures.clearColumn(physicalX, physicalZ);
+
         statuses[physicalIndex] = ChunkStatus.PENDING;
         readyToUpload[physicalIndex] = false;
     }

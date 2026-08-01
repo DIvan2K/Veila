@@ -2,7 +2,7 @@
 
 uniform sampler2D DiffuseSampler;
 uniform sampler2D DepthSampler;
-uniform usampler3D FogVolume;
+uniform sampler3D FogVolume;
 
 uniform mat4 InverseProjection;
 uniform mat4 InverseView;

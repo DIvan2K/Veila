@@ -28,6 +28,8 @@ public final class FogSystem {
 
         // Всегда обрабатываем изменения блоков
         FogChunkStreamer.processBlockChanges();
+
+        FogSimulationManager.update();
     }
 
     public static void tick() {
@@ -36,6 +38,7 @@ public final class FogSystem {
 
     private static void initialize() {
         FogWorldVolume.init();
+        FogSimulationManager.init();
         initialized = true;
     }
 
