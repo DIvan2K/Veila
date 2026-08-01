@@ -2,7 +2,7 @@
 
 uniform sampler2D DiffuseSampler;
 uniform sampler2D DepthSampler;
-uniform sampler3D FogVolume;
+uniform usampler3D FogVolume;
 
 uniform mat4 InverseProjection;
 uniform mat4 InverseView;
@@ -23,7 +23,7 @@ out vec4 FragColor;
 const float FOG_SIZE_X = 256.0;
 const float FOG_SIZE_Z = FOG_SIZE_X;
 
-const int MAX_STEPS = 256;  // Уменьшили количество шагов благодаря адаптивности
+const int MAX_STEPS = 256;
 
 // Высота мира
 const float WORLD_BOTTOM = -64.0;
@@ -39,7 +39,7 @@ const float MAX_DISTANCE = (FOG_SIZE_X / 2.0) - 18.0;
 const float GAMMA = 2.0;
 
 // Включение jittering для устранения banding артефактов
-const bool USE_JITTERING = true;
+const bool USE_JITTERING = false;
 
 //------------------------------------------------------------
 
@@ -103,7 +103,9 @@ float density(vec3 worldPos)
 // Псевдослучайное значение для jittering (детерминированное по UV)
 float random(vec2 st)
 {
-    return fract(sin(dot(st.xy, vec2(12.9898, 78.233))) * 43758.5453123);
+    vec3 p3 = fract(vec3(st.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
 }
 
 // Функция нелинейного маппинга параметра t [0,1] в расстояние

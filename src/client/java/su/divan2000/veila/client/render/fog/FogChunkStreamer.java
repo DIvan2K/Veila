@@ -28,7 +28,7 @@ public final class FogChunkStreamer {
     private static final ChunkStatus[] statuses = new ChunkStatus[TOTAL_CHUNKS];
     private static final boolean[] readyToUpload = new boolean[TOTAL_CHUNKS];
 
-    private static final float[][] preparedData = new float[TOTAL_CHUNKS][CHUNK_DATA_SIZE];
+    private static final byte[][] preparedData = new byte[TOTAL_CHUNKS][CHUNK_DATA_SIZE];
     private static final int[] preparedWorldChunkX = new int[TOTAL_CHUNKS];
     private static final int[] preparedWorldChunkZ = new int[TOTAL_CHUNKS];
 
@@ -175,7 +175,7 @@ public final class FogChunkStreamer {
         }
 
         // Вычисляем значение для этого вокселя
-        float value = FogChunkProvider.computeVoxelValue(event.newState);
+        byte value = FogChunkProvider.computePackedVoxelValue(event.newState());
 
         // Обновляем один воксель в текстуре
         FogWorldVolume.updateSingleVoxel(

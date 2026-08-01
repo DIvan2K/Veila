@@ -20,17 +20,7 @@ public final class FogChunkProvider {
         return client.world.getChunkManager().getWorldChunk(chunkX, chunkZ, false) != null;
     }
 
-    public static float computeVoxelValue(BlockState state) {
-        if (state.isOf(Blocks.POPPY)) {
-            return 0.2f;
-        } else if (state.isOf(Blocks.GRASS)) {
-            return 0.4f;
-        } else {
-            return 0.0f;
-        }
-    }
-
-    public static boolean fillChunkIntoArray(int chunkX, int chunkZ, float[] array) {
+    public static boolean fillChunkIntoArray(int chunkX, int chunkZ, byte[] array) {
         MinecraftClient client = MinecraftClient.getInstance();
 
         if (!isChunkLoaded(chunkX, chunkZ)) return false;
@@ -42,10 +32,9 @@ public final class FogChunkProvider {
         int topYExclusive = bottomY + sections.length * 16;
 
         int index = 0;
+        byte airValue = FogBlockRegistry.getPackedProperties(Blocks.AIR.getDefaultState());
 
-        // Порядок циклов Z -> Y -> X критичен для glTexSubImage3D
         for (int z = 0; z < FogWorldVolume.CHUNK_SIZE; z++) {
-            // Кэшируем секции и их состояние
             int currentSectionIndex = -1;
             ChunkSection currentSection = null;
             PalettedContainer<BlockState> currentContainer = null;
@@ -54,9 +43,8 @@ public final class FogChunkProvider {
             for (int y = 0; y < FogWorldVolume.SIZE_Y; y++) {
                 int worldY = FogWorldVolume.MIN_Y + y;
 
-                // За пределами мира (например, ниже -64)
                 if (worldY < bottomY || worldY >= topYExclusive) {
-                    Arrays.fill(array, index, index + FogWorldVolume.CHUNK_SIZE, 0.0f);
+                    Arrays.fill(array, index, index + FogWorldVolume.CHUNK_SIZE, airValue);
                     index += FogWorldVolume.CHUNK_SIZE;
                     continue;
                 }
@@ -76,25 +64,25 @@ public final class FogChunkProvider {
 
                 int localY = worldY & 15;
 
-                // ОПТИМИЗАЦИЯ: Если текущая секция полностью пустая (только воздух)
                 if (currentIsEmpty) {
-                    Arrays.fill(array, index, index + FogWorldVolume.CHUNK_SIZE, 0.0f);
+                    Arrays.fill(array, index, index + FogWorldVolume.CHUNK_SIZE, airValue);
                     index += FogWorldVolume.CHUNK_SIZE;
                     continue;
                 }
 
-                // Предварительное вычисление базового индекса для строки Y и Z
-                // Формула локального индекса в секции 16x16x16: (y << 8) | (z << 4) | x
                 int baseIndex = (localY << 8) | (z << 4);
 
                 for (int x = 0; x < FogWorldVolume.CHUNK_SIZE; x++) {
                     BlockState currentBlock = currentContainer.get(baseIndex | x);
-
-                    array[index++] = computeVoxelValue(currentBlock);
+                    array[index++] = FogBlockRegistry.getPackedProperties(currentBlock);
                 }
             }
         }
 
         return true;
+    }
+
+    public static byte computePackedVoxelValue(BlockState state) {
+        return FogBlockRegistry.getPackedProperties(state);
     }
 }
