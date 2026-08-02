@@ -3,7 +3,9 @@ package su.divan2000.veila.client.render.fog;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL31;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
@@ -14,27 +16,41 @@ public final class FogDensityTextures {
     private static int textureB = -1;
     private static int readIndex = 0;
 
-    // Float буфер с нулями для одного столбца 16×384×16
-    private static final FloatBuffer ZEROS_BUFFER =
-            BufferUtils.createFloatBuffer(
-                    FogWorldVolume.CHUNK_SIZE *
-                            FogWorldVolume.SIZE_Y *
-                            FogWorldVolume.CHUNK_SIZE
-            );
-
-    static {
-        int size = FogWorldVolume.CHUNK_SIZE * FogWorldVolume.SIZE_Y * FogWorldVolume.CHUNK_SIZE;
-        for (int i = 0; i < size; i++) {
-            ZEROS_BUFFER.put(0.0f);
-        }
-        ZEROS_BUFFER.flip();
-    }
+    // PBO для быстрой очистки регионов (half float нули)
+    private static int clearPBO = -1;
+    private static final int MAX_CLEAR_SIZE = FogWorldVolume.SIZE_X * FogWorldVolume.SIZE_Y * FogWorldVolume.SIZE_Z;
+    private static final int MAX_CLEAR_SIZE_BYTES = MAX_CLEAR_SIZE * 2; // 2 байта на half float
 
     private FogDensityTextures() {
     }
 
+    private static void initClearPBO() {
+        if (clearPBO != -1) return;
+
+        clearPBO = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, clearPBO);
+
+        // Выделяем буфер в VRAM
+        GL15.glBufferData(GL31.GL_PIXEL_UNPACK_BUFFER, MAX_CLEAR_SIZE_BYTES, GL15.GL_STATIC_DRAW);
+
+        // Заполняем нулями (half float 0.0 = 2 нулевых байта: 0x0000)
+        ByteBuffer mapped = GL15.glMapBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, GL15.GL_WRITE_ONLY);
+        if (mapped != null) {
+            // Заполняем нулями - это даст half float 0.0
+            for (int i = 0; i < MAX_CLEAR_SIZE_BYTES; i++) {
+                mapped.put((byte) 0);
+            }
+            GL15.glUnmapBuffer(GL31.GL_PIXEL_UNPACK_BUFFER);
+        }
+
+        GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, 0);
+    }
+
     public static void init() {
         if (textureA != -1) return;
+
+        // Инициализируем PBO ДО создания текстур
+        initClearPBO();
 
         textureA = createDensityTexture();
         textureB = createDensityTexture();
@@ -54,7 +70,7 @@ public final class FogDensityTextures {
                 FogWorldVolume.SIZE_Z,
                 0,
                 GL11.GL_RED,
-                GL11.GL_FLOAT,
+                GL30.GL_HALF_FLOAT,  // Исправлено: GL_HALF_FLOAT для 16-bit float
                 (ByteBuffer) null
         );
 
@@ -83,39 +99,51 @@ public final class FogDensityTextures {
     }
 
     /**
-     * Обнуляет столбец (один чанк) в ОБОИХ density текстурах.
-     * Вызывается при смене окна, чтобы не было фантомного тумана.
+     * Очищает несколько непрерывных физических регионов в обеих density текстурах через PBO.
      */
-    public static void clearColumn(int textureChunkX, int textureChunkZ) {
-        clearColumnInTexture(textureA, textureChunkX, textureChunkZ);
-        clearColumnInTexture(textureB, textureChunkX, textureChunkZ);
+    public static void clearRegions(
+            int[] physX, int[] physZ,
+            int[] widthChunks, int[] depthChunks,
+            int count
+    ) {
+        clearRegionsInTexture(textureA, physX, physZ, widthChunks, depthChunks, count);
+        clearRegionsInTexture(textureB, physX, physZ, widthChunks, depthChunks, count);
     }
 
-    private static void clearColumnInTexture(int texture, int textureChunkX, int textureChunkZ) {
+    private static void clearRegionsInTexture(
+            int texture,
+            int[] physX, int[] physZ,
+            int[] widthChunks, int[] depthChunks,
+            int count
+    ) {
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
+        GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, clearPBO);
 
         GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
         GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
         GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
         GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0);
 
-        // Сбрасываем position буфера
-        ZEROS_BUFFER.rewind();
+        for (int i = 0; i < count; i++) {
+            int w = widthChunks[i] * FogWorldVolume.CHUNK_SIZE;
+            int h = FogWorldVolume.SIZE_Y;
+            int d = depthChunks[i] * FogWorldVolume.CHUNK_SIZE;
 
-        GL30.glTexSubImage3D(
-                GL12.GL_TEXTURE_3D,
-                0,
-                textureChunkX * FogWorldVolume.CHUNK_SIZE,
-                0,
-                textureChunkZ * FogWorldVolume.CHUNK_SIZE,
-                FogWorldVolume.CHUNK_SIZE,
-                FogWorldVolume.SIZE_Y,
-                FogWorldVolume.CHUNK_SIZE,
-                GL11.GL_RED,
-                GL11.GL_FLOAT,
-                ZEROS_BUFFER
-        );
+            // 0L = offset 0 внутри PBO (начало буфера)
+            GL12.glTexSubImage3D(
+                    GL12.GL_TEXTURE_3D,
+                    0,
+                    physX[i] * FogWorldVolume.CHUNK_SIZE,
+                    0,
+                    physZ[i] * FogWorldVolume.CHUNK_SIZE,
+                    w, h, d,
+                    GL11.GL_RED,
+                    GL30.GL_HALF_FLOAT,
+                    0L  // ← long offset вместо ByteBuffer
+            );
+        }
 
+        GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, 0);
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
     }
 }

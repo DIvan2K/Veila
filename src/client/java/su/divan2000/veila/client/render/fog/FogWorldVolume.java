@@ -3,7 +3,9 @@ package su.divan2000.veila.client.render.fog;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL31;
 
 import java.nio.ByteBuffer;
 
@@ -23,11 +25,12 @@ public final class FogWorldVolume {
 
     private static int texture = -1;
 
+    private static final byte AIR_VALUE = new FogBlockProperties(false, 0, 0).pack();
+
     private static final byte[] ZEROS_ARRAY;
     static {
         ZEROS_ARRAY = new byte[CHUNK_SIZE * SIZE_Y * CHUNK_SIZE];
-        byte airValue = new FogBlockProperties(false, 0, 0).pack();
-        java.util.Arrays.fill(ZEROS_ARRAY, airValue);
+        java.util.Arrays.fill(ZEROS_ARRAY, AIR_VALUE);
     }
 
     private static final ByteBuffer CHUNK_BUFFER =
@@ -36,11 +39,39 @@ public final class FogWorldVolume {
     private static final ByteBuffer SINGLE_VOXEL_BUFFER =
             BufferUtils.createByteBuffer(1);
 
+    // PBO для быстрой очистки регионов
+    private static int clearPBO = -1;
+    private static final int MAX_CLEAR_SIZE = SIZE_X * SIZE_Y * SIZE_Z;
+
     private FogWorldVolume() {
+    }
+
+    private static void initClearPBO() {
+        if (clearPBO != -1) return;
+
+        clearPBO = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, clearPBO);
+
+        // Выделяем буфер в VRAM
+        GL15.glBufferData(GL31.GL_PIXEL_UNPACK_BUFFER, MAX_CLEAR_SIZE, GL15.GL_STATIC_DRAW);
+
+        // Заполняем AIR_VALUE через mapping
+        ByteBuffer mapped = GL15.glMapBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, GL15.GL_WRITE_ONLY);
+        if (mapped != null) {
+            for (int i = 0; i < MAX_CLEAR_SIZE; i++) {
+                mapped.put(AIR_VALUE);
+            }
+            GL15.glUnmapBuffer(GL31.GL_PIXEL_UNPACK_BUFFER);
+        }
+
+        GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, 0);
     }
 
     public static void init() {
         if (texture != -1) return;
+
+        // Инициализируем PBO ДО создания текстуры
+        initClearPBO();
 
         texture = GL11.glGenTextures();
 
@@ -172,5 +203,45 @@ public final class FogWorldVolume {
 
     public static int getTexture() {
         return texture;
+    }
+
+    /**
+     * Очищает несколько непрерывных физических регионов через PBO (асинхронно).
+     * Размеры widthChunks и depthChunks задаются в чанках (не в блоках!).
+     */
+    public static void clearRegions(
+            int[] physX, int[] physZ,
+            int[] widthChunks, int[] depthChunks,
+            int count
+    ) {
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
+        GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, clearPBO);
+
+        GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
+        GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
+        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
+        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0);
+
+        for (int i = 0; i < count; i++) {
+            int w = widthChunks[i] * CHUNK_SIZE;
+            int h = SIZE_Y;
+            int d = depthChunks[i] * CHUNK_SIZE;
+
+            // 0L = offset 0 внутри PBO (начало буфера)
+            GL12.glTexSubImage3D(
+                    GL12.GL_TEXTURE_3D,
+                    0,
+                    physX[i] * CHUNK_SIZE,
+                    0,
+                    physZ[i] * CHUNK_SIZE,
+                    w, h, d,
+                    GL30.GL_RED_INTEGER,
+                    GL11.GL_UNSIGNED_BYTE,
+                    0L  // ← long offset вместо ByteBuffer
+            );
+        }
+
+        GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, 0);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
     }
 }
