@@ -27,7 +27,7 @@ public class GameRendererMixin {
             CallbackInfo ci
     ) {
         PostProcessingManager.init();
-        PostProcessingManager.render();
+        PostProcessingManager.render(tickDelta);
     }
 
     @Inject(

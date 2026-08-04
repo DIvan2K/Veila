@@ -8,12 +8,12 @@ public final class FogSimulationManager {
     // Симулируем каждые 100 мс (10 раз в секунду)
     private static final long SIMULATION_INTERVAL_NS = 100_000_000L;
 
-    private static float globalEmissionMultiplier = 1.0f;
+    private static float globalEmissionMultiplier = 0.6f;
     private static float globalAbsorptionMultiplier = 1.0f;
-    private static float globalDecay = 0.01f;
-    private static float diffusionRate = 0.1f;
-    private static float upDiffusion = 0.9f;
-    private static float downDiffusion = 1.1f;
+    private static float globalDecay = 0.025f;
+    private static float diffusionRate = 0.15f;
+    private static float upDiffusion = 1.5f;
+    private static float downDiffusion = 1.0f;
     private static float horizontalDiffusion = 1.0f;
 
     private FogSimulationManager() {

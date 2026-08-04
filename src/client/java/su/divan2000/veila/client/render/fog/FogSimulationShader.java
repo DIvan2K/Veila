@@ -182,7 +182,7 @@ public final class FogSimulationShader {
                     z
             );
 
-            GL20.glUniform1f(currentZLocation, (float) z / FogWorldVolume.SIZE_Z);
+            GL20.glUniform1f(currentZLocation, (float) (z + 0.5f) / FogWorldVolume.SIZE_Z);
 
             FullscreenQuad.draw();
         }

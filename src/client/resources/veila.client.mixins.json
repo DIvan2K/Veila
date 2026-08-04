@@ -6,7 +6,8 @@
   "client": [
     "GameRendererMixin",
     "MinecraftClientMixin",
-    "WorldChunkMixin"
+    "WorldChunkMixin",
+    "LightStorageMixin"
   ],
   "injectors": {
     "defaultRequire": 1

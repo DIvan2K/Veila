@@ -5,6 +5,7 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.Framebuffer;
 import net.minecraft.client.render.Camera;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.LightType;
 import org.joml.Matrix4f;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.*;
@@ -13,6 +14,7 @@ import su.divan2000.veila.client.gl.FullscreenQuad;
 import su.divan2000.veila.client.gl.GLProgram;
 import su.divan2000.veila.client.gl.GLShader;
 import su.divan2000.veila.client.gl.ResourceUtil;
+import su.divan2000.veila.client.render.fog.FogLightVolume;
 import su.divan2000.veila.client.render.fog.FogSimulationManager;
 import su.divan2000.veila.client.render.fog.FogSystem;
 import su.divan2000.veila.client.render.fog.FogWorldVolume;
@@ -62,14 +64,27 @@ public class PostProcessingManager {
     private static int inverseViewLocation;
 
     private static int fogVolumeLocation;
-    private static int fogOriginLocation;
+    private static int lightVolumeLocation;
 
+    private static int fogOriginLocation;
     private static int ringOffsetLocation;
+
+    private static float fogR, fogG, fogB;
+    private static int fogColorLocation;
+    private static int skyBrightnessLocation;
+
+    public static void setFogColor(float r, float g, float b) {
+        fogR = r;
+        fogG = g;
+        fogB = b;
+    }
 
     public static void init() {
 
         if (program != null)
             return;
+
+        setFogColor(0.75f, 0.80f, 0.90f);
 
         GLShader vertex = new GLShader(
                 GL20.GL_VERTEX_SHADER,
@@ -78,7 +93,7 @@ public class PostProcessingManager {
 
         GLShader fragment = new GLShader(
                 GL20.GL_FRAGMENT_SHADER,
-                ResourceUtil.load("shaders/red.frag")
+                ResourceUtil.load("shaders/fog_raymarching.frag")
         );
 
         program = new GLProgram(vertex, fragment);
@@ -90,6 +105,8 @@ public class PostProcessingManager {
         depthSamplerLocation = program.uniform("DepthSampler");
 
         fogVolumeLocation = program.uniform("FogVolume");
+        lightVolumeLocation = program.uniform("LightVolume");
+
         fogOriginLocation = program.uniform("FogOrigin");
         ringOffsetLocation = program.uniform("RingBlockOffset");
 
@@ -99,6 +116,9 @@ public class PostProcessingManager {
         viewLocation = program.uniform("View");
         inverseViewLocation = program.uniform("InverseView");
 
+        fogColorLocation = program.uniform("FogColor");
+        skyBrightnessLocation = program.uniform("SkyBrightness");
+
         FullscreenQuad.init();
 
         vertex.delete();
@@ -107,12 +127,15 @@ public class PostProcessingManager {
         System.out.println("VEILA shader compiled!");
     }
 
-    public static void render() {
+    public static void render(float tickDelta) {
 
         if (program == null)
             return;
 
         MinecraftClient client = MinecraftClient.getInstance();
+
+        if (client.world == null)
+            return;
 
         Framebuffer framebuffer = client.getFramebuffer();
 
@@ -162,6 +185,13 @@ public class PostProcessingManager {
                 fogVolumeLocation,
                 2
         );
+
+        GL13.glActiveTexture(GL13.GL_TEXTURE3);
+        GL11.glBindTexture(
+                GL12.GL_TEXTURE_3D,
+                FogLightVolume.getTexture()
+        );
+        GL20.glUniform1i(lightVolumeLocation, 3);
 
         GL20.glUniform2i(
                 fogOriginLocation,
@@ -229,7 +259,30 @@ public class PostProcessingManager {
                 height
         );
 
+        /*
+         * Цвет тумана
+         */
+
+        GL20.glUniform3f(
+                fogColorLocation,
+                fogR,
+                fogG,
+                fogB
+        );
+
+        /*
+         * Яркость тумана
+         */
+
+        GL20.glUniform1f(
+                skyBrightnessLocation,
+                client.world.getSkyBrightness(tickDelta)*0.75f+0.25f
+        );
+
         FullscreenQuad.draw();
+
+        GL13.glActiveTexture(GL13.GL_TEXTURE3);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
 
         GL13.glActiveTexture(GL13.GL_TEXTURE2);
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);

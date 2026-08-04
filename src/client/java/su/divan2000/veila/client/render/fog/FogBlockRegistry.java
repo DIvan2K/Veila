@@ -21,7 +21,7 @@ public final class FogBlockRegistry {
         BLOCK_CACHE_INITIALIZED = new boolean[blockCount];
 
         // Waterlogged блок всегда содержит воду
-        WATER_VALUE = new FogBlockProperties(true, 1, 60).pack();
+        WATER_VALUE = new FogBlockProperties(true, 1, 20).pack();
     }
 
     private FogBlockRegistry() {
@@ -54,10 +54,10 @@ public final class FogBlockRegistry {
         // Источники тумана (sign = +1)
         // WATER уже обработан в getPackedProperties
         if (block == Blocks.GRASS || block == Blocks.TALL_GRASS || block == Blocks.FERN) {
-            return new FogBlockProperties(solid, 1, 10).pack();
+            return new FogBlockProperties(solid, 1, 50).pack();
         }
         if (block == Blocks.VINE) {
-            return new FogBlockProperties(solid, 1, 5).pack();
+            return new FogBlockProperties(solid, 1, 45).pack();
         }
 
         // Поглотители тумана (sign = -1)

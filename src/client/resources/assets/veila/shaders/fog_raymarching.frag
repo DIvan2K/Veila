@@ -7,7 +7,10 @@ uniform sampler3D FogVolume;
 uniform mat4 InverseProjection;
 uniform mat4 InverseView;
 
+uniform vec3 FogColor;
 uniform vec3 CameraPosition;
+
+uniform float SkyBrightness;
 
 uniform ivec2 FogOrigin;
 uniform ivec2 RingBlockOffset;
@@ -179,16 +182,10 @@ void main()
         }
     }
 
-    fog = clamp(fog, 0.0, 1.0);
-
-    vec3 fogColor = vec3(
-    0.75,
-    0.80,
-    0.90
-    );
+    fog = clamp(fog, 0.0, 0.95);
 
     FragColor = vec4(
-    mix(sceneColor.rgb, fogColor, fog),
+    mix(sceneColor.rgb, FogColor*SkyBrightness, fog),
     1.0
     );
 }

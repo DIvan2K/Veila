@@ -23,21 +23,30 @@ public final class FogSystem {
 
         updateWindow();
 
-        // Всегда копируем готовые данные в текстуру
+        // Блоки и density: загружаем готовые данные
         FogChunkStreamer.uploadReadyData();
 
-        // Всегда обрабатываем изменения блоков
+        // Блоки и density: обрабатываем изменения
         FogChunkStreamer.processBlockChanges();
+
+        // Освещение: загружаем готовые секции + инкрементальные обновления (render thread)
+        FogLightStreamer.uploadReadySections();
+        FogLightStreamer.processSectionUpdates();
 
         FogSimulationManager.update();
     }
 
     public static void tick() {
+        // Блоки: initial load в client thread
         FogChunkStreamer.processPending();
+
+        // Освещение: читаем данные секций (client thread, без OpenGL)
+        FogLightStreamer.prepareInitialLoads();
     }
 
     private static void initialize() {
         FogWorldVolume.init();
+        FogLightVolume.init();
         FogSimulationManager.init();
         initialized = true;
     }
@@ -77,6 +86,16 @@ public final class FogSystem {
                         FogWorldVolume.CHUNKS_Z);
 
         FogChunkStreamer.update(
+                oldOriginChunkX,
+                oldOriginChunkZ,
+                originChunkX,
+                originChunkZ,
+                ringChunkOffsetX,
+                ringChunkOffsetZ
+        );
+
+        // Освещение: помечаем новые секции для initial load
+        FogLightStreamer.update(
                 oldOriginChunkX,
                 oldOriginChunkZ,
                 originChunkX,
