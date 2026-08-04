@@ -276,7 +276,7 @@ public class PostProcessingManager {
 
         GL20.glUniform1f(
                 skyBrightnessLocation,
-                client.world.getSkyBrightness(tickDelta)*0.75f+0.25f
+                client.world.getSkyBrightness(tickDelta)
         );
 
         FullscreenQuad.draw();

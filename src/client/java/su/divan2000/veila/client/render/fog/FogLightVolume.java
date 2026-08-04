@@ -9,8 +9,6 @@ import org.lwjgl.opengl.GL31;
 
 import java.nio.ByteBuffer;
 
-import static su.divan2000.veila.client.render.fog.FogLightStreamer.SECTION_SIZE;
-
 public final class FogLightVolume {
 
     public static final int SIZE_X = FogWorldVolume.SIZE_X;
@@ -22,38 +20,40 @@ public final class FogLightVolume {
 
     private static int texture = -1;
 
-    // Упаковка: bits 0-3 = BlockLight, bits 4-7 = SkyLight
-    public static final byte DEFAULT_LIGHT = packLight(0, 15); // Темно, полное небо
+    // Дефолтное освещение: blockLight=0, skyLight=15 (ночь, открытое небо)
+    // Теперь это vec2, упакованный в RG8
+    public static final byte DEFAULT_BLOCK_LIGHT = 0;
+    public static final byte DEFAULT_SKY_LIGHT = 15;
 
-    private static final byte[] ZEROS_ARRAY;
+    private static final byte[] DEFAULT_ARRAY;
     static {
-        ZEROS_ARRAY = new byte[CHUNK_SIZE * SIZE_Y * CHUNK_SIZE];
-        java.util.Arrays.fill(ZEROS_ARRAY, DEFAULT_LIGHT);
+        DEFAULT_ARRAY = new byte[CHUNK_SIZE * SIZE_Y * CHUNK_SIZE * 2]; // ×2 для двух каналов
+        for (int i = 0; i < CHUNK_SIZE * SIZE_Y * CHUNK_SIZE; i++) {
+            DEFAULT_ARRAY[i * 2] = DEFAULT_BLOCK_LIGHT;     // R = blockLight
+            DEFAULT_ARRAY[i * 2 + 1] = DEFAULT_SKY_LIGHT;   // G = skyLight
+        }
     }
 
     private static final ByteBuffer CHUNK_BUFFER =
-            BufferUtils.createByteBuffer(CHUNK_SIZE * SIZE_Y * CHUNK_SIZE);
+            BufferUtils.createByteBuffer(CHUNK_SIZE * SIZE_Y * CHUNK_SIZE * 2);
 
     private static final ByteBuffer SINGLE_VOXEL_BUFFER =
-            BufferUtils.createByteBuffer(1);
+            BufferUtils.createByteBuffer(2);
 
-    // PBO для быстрой очистки (как в FogWorldVolume)
+    // PBO для быстрой очистки
     private static int clearPBO = -1;
-    private static final int MAX_CLEAR_SIZE = SIZE_X * SIZE_Y * SIZE_Z;
+    private static final int MAX_CLEAR_SIZE = SIZE_X * SIZE_Y * SIZE_Z * 2; // ×2 для двух каналов
 
     private FogLightVolume() {
     }
 
-    public static byte packLight(int blockLight, int skyLight) {
-        return (byte) (((skyLight & 0xF) << 4) | (blockLight & 0xF));
-    }
-
-    public static int unpackBlockLight(byte packed) {
-        return packed & 0xF;
-    }
-
-    public static int unpackSkyLight(byte packed) {
-        return (packed >> 4) & 0xF;
+    /**
+     * Упаковывает blockLight и skyLight в два байта для RG8 текстуры.
+     * blockLight → R канал, skyLight → G канал.
+     */
+    public static void packLight(int blockLight, int skyLight, byte[] out, int offset) {
+        out[offset] = (byte) (blockLight * 17);
+        out[offset + 1] = (byte) (skyLight * 17);
     }
 
     private static void initClearPBO() {
@@ -66,8 +66,9 @@ public final class FogLightVolume {
 
         ByteBuffer mapped = GL15.glMapBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, GL15.GL_WRITE_ONLY);
         if (mapped != null) {
-            for (int i = 0; i < MAX_CLEAR_SIZE; i++) {
-                mapped.put(DEFAULT_LIGHT);
+            for (int i = 0; i < SIZE_X * SIZE_Y * SIZE_Z; i++) {
+                mapped.put(DEFAULT_BLOCK_LIGHT);
+                mapped.put(DEFAULT_SKY_LIGHT);
             }
             GL15.glUnmapBuffer(GL31.GL_PIXEL_UNPACK_BUFFER);
         }
@@ -84,21 +85,23 @@ public final class FogLightVolume {
 
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
 
+        // ИСПРАВЛЕНО: GL_RG8 вместо GL_R8UI, два канала для двух типов света
         GL30.glTexImage3D(
                 GL12.GL_TEXTURE_3D,
                 0,
-                GL30.GL_R8UI,
+                GL30.GL_RG8,
                 SIZE_X,
                 SIZE_Y,
                 SIZE_Z,
                 0,
-                GL30.GL_RED_INTEGER,
+                GL30.GL_RG,
                 GL11.GL_UNSIGNED_BYTE,
                 (ByteBuffer) null
         );
 
-        GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
-        GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+        // GL_LINEAR для плавной интерполяции
+        GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
 
         GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL12.GL_TEXTURE_WRAP_S, GL12.GL_REPEAT);
         GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL12.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
@@ -111,7 +114,7 @@ public final class FogLightVolume {
 
     public static void clear() {
         CHUNK_BUFFER.clear();
-        CHUNK_BUFFER.put(ZEROS_ARRAY);
+        CHUNK_BUFFER.put(DEFAULT_ARRAY);
         CHUNK_BUFFER.flip();
 
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
@@ -143,7 +146,7 @@ public final class FogLightVolume {
                 CHUNK_SIZE,
                 SIZE_Y,
                 CHUNK_SIZE,
-                GL30.GL_RED_INTEGER,
+                GL30.GL_RG,  // ИСПРАВЛЕНО: GL_RG вместо GL_RED_INTEGER
                 GL11.GL_UNSIGNED_BYTE,
                 data
         );
@@ -151,19 +154,17 @@ public final class FogLightVolume {
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
     }
 
-    public static void updateSingleVoxel(
-            int textureChunkX,
-            int textureChunkZ,
-            int localX,
-            int localY,
-            int localZ,
-            byte value
+    public static void uploadSection(
+            int textureSectionX,
+            int textureSectionY,
+            int textureSectionZ,
+            byte[] data
     ) {
-        GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
+        ByteBuffer sectionBuffer = BufferUtils.createByteBuffer(data.length);
+        sectionBuffer.put(data);
+        sectionBuffer.flip();
 
-        SINGLE_VOXEL_BUFFER.clear();
-        SINGLE_VOXEL_BUFFER.put(value);
-        SINGLE_VOXEL_BUFFER.flip();
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
 
         GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
         GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
@@ -173,13 +174,15 @@ public final class FogLightVolume {
         GL30.glTexSubImage3D(
                 GL12.GL_TEXTURE_3D,
                 0,
-                textureChunkX * CHUNK_SIZE + localX,
-                localY,
-                textureChunkZ * CHUNK_SIZE + localZ,
-                1, 1, 1,
-                GL30.GL_RED_INTEGER,
+                textureSectionX * CHUNK_SIZE,
+                textureSectionY * 16,
+                textureSectionZ * CHUNK_SIZE,
+                16,
+                16,
+                16,
+                GL30.GL_RG,
                 GL11.GL_UNSIGNED_BYTE,
-                SINGLE_VOXEL_BUFFER
+                sectionBuffer
         );
 
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
@@ -230,55 +233,13 @@ public final class FogLightVolume {
                     0,
                     physZ[i] * CHUNK_SIZE,
                     w, h, d,
-                    GL30.GL_RED_INTEGER,
+                    GL30.GL_RG,
                     GL11.GL_UNSIGNED_BYTE,
                     0L
             );
         }
 
         GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, 0);
-        GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
-    }
-
-    // Статический буфер для одной секции (4096 байт)
-    private static final ByteBuffer SECTION_BUFFER =
-            BufferUtils.createByteBuffer(SECTION_SIZE * SECTION_SIZE * SECTION_SIZE);
-
-    /**
-     * Загружает одну секцию (16×16×16) в указанную позицию текстуры.
-     * textureSectionX/Z - в чанках (0-15), textureSectionY - индекс секции по Y (0-23).
-     */
-    public static void uploadSection(
-            int textureSectionX,
-            int textureSectionY,
-            int textureSectionZ,
-            byte[] data
-    ) {
-        SECTION_BUFFER.clear();
-        SECTION_BUFFER.put(data);
-        SECTION_BUFFER.flip();
-
-        GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
-
-        GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
-        GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
-        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
-        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0);
-
-        GL30.glTexSubImage3D(
-                GL12.GL_TEXTURE_3D,
-                0,
-                textureSectionX * CHUNK_SIZE,
-                textureSectionY * SECTION_SIZE,
-                textureSectionZ * CHUNK_SIZE,
-                SECTION_SIZE,
-                SECTION_SIZE,
-                SECTION_SIZE,
-                GL30.GL_RED_INTEGER,
-                GL11.GL_UNSIGNED_BYTE,
-                SECTION_BUFFER
-        );
-
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
     }
 }
