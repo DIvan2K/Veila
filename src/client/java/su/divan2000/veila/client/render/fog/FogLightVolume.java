@@ -44,6 +44,13 @@ public final class FogLightVolume {
     private static int clearPBO = -1;
     private static final int MAX_CLEAR_SIZE = SIZE_X * SIZE_Y * SIZE_Z * 2; // ×2 для двух каналов
 
+    // Pre-allocated buffer для одной секции (4096 вокселей × 2 байта = 8192 байта)
+// Используется для загрузки секций через uploadSection
+    private static final ByteBuffer SECTION_UPLOAD_BUFFER =
+            BufferUtils.createByteBuffer(FogLightStreamer.SECTION_SIZE
+                    * FogLightStreamer.SECTION_SIZE
+                    * FogLightStreamer.SECTION_SIZE * 2);
+
     private FogLightVolume() {
     }
 
@@ -160,9 +167,10 @@ public final class FogLightVolume {
             int textureSectionZ,
             byte[] data
     ) {
-        ByteBuffer sectionBuffer = BufferUtils.createByteBuffer(data.length);
-        sectionBuffer.put(data);
-        sectionBuffer.flip();
+        // Переиспользуем статический буфер вместо создания нового
+        SECTION_UPLOAD_BUFFER.clear();
+        SECTION_UPLOAD_BUFFER.put(data);
+        SECTION_UPLOAD_BUFFER.flip();
 
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
 
@@ -182,7 +190,7 @@ public final class FogLightVolume {
                 16,
                 GL30.GL_RG,
                 GL11.GL_UNSIGNED_BYTE,
-                sectionBuffer
+                SECTION_UPLOAD_BUFFER
         );
 
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);

@@ -1,9 +1,7 @@
 package su.divan2000.veila.client.render.fog;
 
 import net.minecraft.client.MinecraftClient;
-import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkSectionPos;
-import net.minecraft.world.LightType;
 import net.minecraft.world.chunk.ChunkNibbleArray;
 import net.minecraft.world.chunk.light.ChunkLightProvider;
 import net.minecraft.world.chunk.light.LightingProvider;
@@ -12,6 +10,16 @@ public final class FogLightProvider {
 
     // Размер массива для одной секции: 16×16×16×2 = 8192 (×2 для двух каналов)
     public static final int SECTION_DATA_SIZE = 16 * 16 * 16 * 2;
+
+    // Pre-allocated buffer для чтения одной секции из LightingProvider
+    // используется в fillSectionIntoArray для избежания аллокаций
+    private static final byte[] SECTION_BUFFER = new byte[SECTION_DATA_SIZE];
+
+    // Флаг для отслеживания используется ли буфер сейчас (защита от race condition)
+    // Так как fillSectionIntoArray может вызываться из разных потоков,
+    // нужен второй буфер для параллельной работы
+    private static final byte[] SECTION_BUFFER_ALT = new byte[SECTION_DATA_SIZE];
+    private static volatile boolean bufferInUse = false;
 
     private FogLightProvider() {
     }
@@ -38,7 +46,15 @@ public final class FogLightProvider {
             return null;
         }
 
-        byte[] result = new byte[SECTION_DATA_SIZE];
+        // Используем один из двух pre-allocated буферов (double buffering)
+        byte[] result;
+        if (!bufferInUse) {
+            bufferInUse = true;
+            result = SECTION_BUFFER;
+        } else {
+            result = SECTION_BUFFER_ALT;
+        }
+
         int index = 0;
 
         for (int localZ = 0; localZ < 16; localZ++) {
@@ -47,11 +63,15 @@ public final class FogLightProvider {
                     int blockLight = (blockArray != null) ? blockArray.get(localX, localY, localZ) : 0;
                     int skyLight = (skyArray != null) ? skyArray.get(localX, localY, localZ) : 0;
 
-                    // Упаковка в два байта: R=blockLight, G=skyLight
                     FogLightVolume.packLight(blockLight, skyLight, result, index);
                     index += 2;
                 }
             }
+        }
+
+        // Освобождаем буфер
+        if (result == SECTION_BUFFER) {
+            bufferInUse = false;
         }
 
         return result;

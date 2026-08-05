@@ -286,34 +286,51 @@ public final class FogLightStreamer {
         }
     }
 
-    public static void prepareInitialLoads() {
+    /**
+     * Подготавливает все секции для загрузки (client thread).
+     * Обрабатывает и initialLoadMask, и pendingSectionsMask.
+     * Вызывается из FogSystem.tick().
+     */
+    public static void prepareAllSections() {
         int processed = 0;
-        int index = 0;
 
+        // Обрабатываем initial load
+        int index = 0;
         while (processed < MAX_INITIAL_SECTIONS_PER_TICK) {
             index = nextSetBit(initialLoadMask, index);
             if (index < 0) break;
 
-            // Конвертируем индекс обратно в координаты секции
-            int sectionX = currentOriginChunkX + (index % FogLightVolume.CHUNKS_X);
-            int sectionZ = currentOriginChunkZ + ((index / FogLightVolume.CHUNKS_X) % FogLightVolume.CHUNKS_Z);
-            int sectionY = (index / (FogLightVolume.CHUNKS_X * FogLightVolume.CHUNKS_Z)) + (FogWorldVolume.MIN_Y >> 4);
-
-            byte[] sectionData = FogLightProvider.fillSectionIntoArray(sectionX, sectionY, sectionZ);
-            if (sectionData != null) {
+            if (prepareSectionByIndex(index)) {
                 clearBit(initialLoadMask, index);
-                setBit(readySectionsMask, index);
+                processed++;
+            }
+            index++;
+        }
+
+        // Обрабатываем инкрементальные обновления
+        index = 0;
+        while (processed < MAX_INITIAL_SECTIONS_PER_TICK + MAX_SECTIONS_PER_FRAME) {
+            index = nextSetBit(pendingSectionsMask, index);
+            if (index < 0) break;
+
+            if (prepareSectionByIndex(index)) {
+                clearBit(pendingSectionsMask, index);
                 processed++;
             }
             index++;
         }
     }
 
+    /**
+     * Загружает готовые секции в текстуру (render thread).
+     * Только OpenGL вызовы, без чтения из LightingProvider.
+     * Вызывается из FogSystem.beginRender().
+     */
     public static void uploadReadySections() {
         int processed = 0;
         int index = 0;
 
-        while (processed < MAX_SECTIONS_PER_FRAME) {
+        while (processed < MAX_SECTIONS_PER_FRAME + MAX_INITIAL_SECTIONS_PER_TICK) {
             index = nextSetBit(readySectionsMask, index);
             if (index < 0) break;
 
@@ -325,22 +342,29 @@ public final class FogLightStreamer {
         }
     }
 
-    public static void processSectionUpdates() {
-        int processed = 0;
-        int index = 0;
+    /**
+     * Читает данные секции из LightingProvider и помечает как готовую к загрузке.
+     * Вызывается из prepareAllSections() в client thread.
+     */
+    private static boolean prepareSectionByIndex(int index) {
+        int sectionX = currentOriginChunkX + (index % FogLightVolume.CHUNKS_X);
+        int sectionZ = currentOriginChunkZ + ((index / FogLightVolume.CHUNKS_X) % FogLightVolume.CHUNKS_Z);
+        int sectionY = (index / (FogLightVolume.CHUNKS_X * FogLightVolume.CHUNKS_Z)) + (FogWorldVolume.MIN_Y >> 4);
 
-        while (processed < MAX_SECTIONS_PER_FRAME) {
-            index = nextSetBit(pendingSectionsMask, index);
-            if (index < 0) break;
-
-            if (uploadSectionByIndex(index)) {
-                clearBit(pendingSectionsMask, index);
-                processed++;
-            }
-            index++;
+        byte[] sectionData = FogLightProvider.fillSectionIntoArray(sectionX, sectionY, sectionZ);
+        if (sectionData == null) {
+            return false;  // Секция не готова, пробуем позже
         }
+
+        // Помечаем как готовую к загрузке в render thread
+        setBit(readySectionsMask, index);
+        return true;
     }
 
+    /**
+     * Загружает готовую секцию в текстуру через OpenGL.
+     * Вызывается из uploadReadySections() в render thread.
+     */
     private static boolean uploadSectionByIndex(int index) {
         int physicalX = index % FogLightVolume.CHUNKS_X;
         int physicalZ = (index / FogLightVolume.CHUNKS_X) % FogLightVolume.CHUNKS_Z;
@@ -350,6 +374,7 @@ public final class FogLightStreamer {
         int sectionZ = currentOriginChunkZ + Math.floorMod(physicalZ - currentRingChunkOffsetZ, FogLightVolume.CHUNKS_Z);
         int sectionY = localSectionY + (FogWorldVolume.MIN_Y >> 4);
 
+        // Читаем данные повторно (они должны быть доступны быстро, так как уже в кэше)
         byte[] sectionData = FogLightProvider.fillSectionIntoArray(sectionX, sectionY, sectionZ);
         if (sectionData == null) {
             return false;

@@ -31,7 +31,6 @@ public final class FogSystem {
 
         // Освещение: загружаем готовые секции + инкрементальные обновления (render thread)
         FogLightStreamer.uploadReadySections();
-        FogLightStreamer.processSectionUpdates();
 
         FogSimulationManager.update();
     }
@@ -41,7 +40,7 @@ public final class FogSystem {
         FogChunkStreamer.processPending();
 
         // Освещение: читаем данные секций (client thread, без OpenGL)
-        FogLightStreamer.prepareInitialLoads();
+        FogLightStreamer.prepareAllSections();
     }
 
     private static void initialize() {

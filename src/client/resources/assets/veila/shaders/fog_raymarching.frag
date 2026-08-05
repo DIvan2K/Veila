@@ -210,7 +210,8 @@ void main()
 
             // Вклад ослабляется текущим transmittance
             skyScattered += lightValues.x * baseScattering * transmittance;
-            blockScattered += lightValues.y * baseScattering * transmittance;
+            //Свет от блоков не должен делать значимо ярче те воксели, которые и так подсвечены солнцем. Солнечный свет очень яркий, с ним сложно сравниться
+            blockScattered += lightValues.y * baseScattering * transmittance*((lightValues.y-lightValues.x)*0.9+0.1);
             ambientScattered += AMBIENT_INTENSITY * baseScattering * transmittance;
 
             // Обновляем transmittance: Beer-Lambert law

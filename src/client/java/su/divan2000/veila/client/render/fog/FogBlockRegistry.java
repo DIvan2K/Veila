@@ -60,6 +60,16 @@ public final class FogBlockRegistry {
             return new FogBlockProperties(solid, 1, 45).pack();
         }
 
+        if (block == Blocks.SOUL_CAMPFIRE || block == Blocks.SOUL_FIRE) {
+            return new FogBlockProperties(solid, 1, 63).pack();
+        }
+        if (block == Blocks.SOUL_LANTERN) {
+            return new FogBlockProperties(solid, 1, 31).pack();
+        }
+        if (block == Blocks.SOUL_TORCH || block == Blocks.SOUL_WALL_TORCH) {
+            return new FogBlockProperties(solid, 1, 15).pack();
+        }
+
         // Поглотители тумана (sign = -1)
         if (block == Blocks.LAVA) {
             return new FogBlockProperties(solid, -1, 50).pack();
@@ -67,18 +77,17 @@ public final class FogBlockRegistry {
         if (block == Blocks.MAGMA_BLOCK) {
             return new FogBlockProperties(solid, -1, 40).pack();
         }
-        if (block == Blocks.FIRE || block == Blocks.SOUL_FIRE) {
+        if (block == Blocks.FIRE) {
             return new FogBlockProperties(solid, -1, 30).pack();
         }
-        if (block == Blocks.CAMPFIRE || block == Blocks.SOUL_CAMPFIRE) {
-            return new FogBlockProperties(solid, -1, 25).pack();
+        if (block == Blocks.CAMPFIRE) {
+            return new FogBlockProperties(solid, -1, 63).pack();
         }
-        if (block == Blocks.TORCH || block == Blocks.WALL_TORCH ||
-                block == Blocks.SOUL_TORCH || block == Blocks.SOUL_WALL_TORCH) {
+        if (block == Blocks.TORCH || block == Blocks.WALL_TORCH) {
             return new FogBlockProperties(solid, -1, 15).pack();
         }
-        if (block == Blocks.LANTERN || block == Blocks.SOUL_LANTERN) {
-            return new FogBlockProperties(solid, -1, 10).pack();
+        if (block == Blocks.LANTERN) {
+            return new FogBlockProperties(solid, -1, 25).pack();
         }
 
         // Нейтральные блоки (sign = 0)
