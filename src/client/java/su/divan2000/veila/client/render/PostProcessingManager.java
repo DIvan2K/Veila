@@ -22,55 +22,61 @@ import java.nio.FloatBuffer;
 
 public class PostProcessingManager {
 
-    private static GLProgram program;
+    private static GLProgram raymarchProgram;
+    private static GLProgram compositeProgram;
+    private static GLProgram depthDownsampleProgram;
 
-    /*
-     * Матрицы
-     */
+    private static int dd_depthSamplerLocation;
+    private static int dd_screenSizeLocation;
+
+    // Фреймбуфер для scaled raymarching
+    private static int scaledFBO;
+    private static int scaledTexture;
+    private static int scaledWidth;
+    private static int scaledHeight;
+    private static final float scale = 0.5f;
 
     private static final Matrix4f projection = new Matrix4f();
     private static final Matrix4f inverseProjection = new Matrix4f();
-
-    private static final FloatBuffer projectionBuffer =
-            BufferUtils.createFloatBuffer(16);
-
-    private static final FloatBuffer inverseProjectionBuffer =
-            BufferUtils.createFloatBuffer(16);
+    private static final FloatBuffer projectionBuffer = BufferUtils.createFloatBuffer(16);
+    private static final FloatBuffer inverseProjectionBuffer = BufferUtils.createFloatBuffer(16);
 
     /*
-     * Uniform locations
+     * Uniform locations - Raymarch Program
      */
+    private static int rm_projectionLocation;
+    private static int rm_inverseProjectionLocation;
+    private static int rm_depthSamplerLocation;
+    private static int rm_fogVolumeLocation;
+    private static int rm_lightVolumeLocation;
+    private static int rm_fogOriginLocation;
+    private static int rm_ringOffsetLocation;
+    private static int rm_cameraPositionLocation;
+    private static int rm_screenSizeLocation;
+    private static int rm_viewLocation;
+    private static int rm_inverseViewLocation;
+    private static int rm_fogColorLocation;
+    private static int rm_skyBrightnessLocation;
 
-    private static int projectionLocation;
-    private static int inverseProjectionLocation;
+    /*
+     * Uniform locations - Composite Program (JBU)
+     */
+    private static int comp_diffuseSamplerLocation;
+    private static int comp_fogSamplerLocation;
+    private static int comp_depthSamplerLocation;
+    private static int comp_scaledDepthSamplerLocation;
+    private static int comp_screenSizeLocation;
+    private static int comp_scaledScreenSizeLocation;
+    private static int comp_inverseProjectionLocation;
 
-    private static int diffuseSamplerLocation;
-    private static int depthSamplerLocation;
-
-    private static int cameraPositionLocation;
-    private static int screenSizeLocation;
+    private static int scaledDepthTexture;
 
     private static final Matrix4f view = new Matrix4f();
     private static final Matrix4f inverseView = new Matrix4f();
-
-    private static final FloatBuffer viewBuffer =
-            BufferUtils.createFloatBuffer(16);
-
-    private static final FloatBuffer inverseViewBuffer =
-            BufferUtils.createFloatBuffer(16);
-
-    private static int viewLocation;
-    private static int inverseViewLocation;
-
-    private static int fogVolumeLocation;
-    private static int lightVolumeLocation;
-
-    private static int fogOriginLocation;
-    private static int ringOffsetLocation;
+    private static final FloatBuffer viewBuffer = BufferUtils.createFloatBuffer(16);
+    private static final FloatBuffer inverseViewBuffer = BufferUtils.createFloatBuffer(16);
 
     private static float fogR, fogG, fogB;
-    private static int fogColorLocation;
-    private static int skyBrightnessLocation;
 
     public static void setFogColor(float r, float g, float b) {
         fogR = r;
@@ -79,56 +85,116 @@ public class PostProcessingManager {
     }
 
     public static void init() {
-
-        if (program != null)
+        if (raymarchProgram != null)
             return;
 
         setFogColor(0.75f, 0.80f, 0.90f);
 
-        GLShader vertex = new GLShader(
+        // Инициализация raymarch программы
+        GLShader rmVertex = new GLShader(
                 GL20.GL_VERTEX_SHADER,
                 ResourceUtil.load("shaders/fullscreen.vert")
         );
-
-        GLShader fragment = new GLShader(
+        GLShader rmFragment = new GLShader(
                 GL20.GL_FRAGMENT_SHADER,
                 ResourceUtil.load("shaders/fog_raymarching.frag")
         );
+        raymarchProgram = new GLProgram(rmVertex, rmFragment);
 
-        program = new GLProgram(vertex, fragment);
+        rm_projectionLocation = raymarchProgram.uniform("Projection");
+        rm_inverseProjectionLocation = raymarchProgram.uniform("InverseProjection");
+        rm_depthSamplerLocation = raymarchProgram.uniform("DepthSampler");
+        rm_fogVolumeLocation = raymarchProgram.uniform("FogVolume");
+        rm_lightVolumeLocation = raymarchProgram.uniform("LightVolume");
+        rm_fogOriginLocation = raymarchProgram.uniform("FogOrigin");
+        rm_ringOffsetLocation = raymarchProgram.uniform("RingBlockOffset");
+        rm_cameraPositionLocation = raymarchProgram.uniform("CameraPosition");
+        rm_screenSizeLocation = raymarchProgram.uniform("ScreenSize");
+        rm_viewLocation = raymarchProgram.uniform("View");
+        rm_inverseViewLocation = raymarchProgram.uniform("InverseView");
+        rm_fogColorLocation = raymarchProgram.uniform("FogColor");
+        rm_skyBrightnessLocation = raymarchProgram.uniform("SkyBrightness");
 
-        projectionLocation = program.uniform("Projection");
-        inverseProjectionLocation = program.uniform("InverseProjection");
+        rmVertex.delete();
+        rmFragment.delete();
 
-        diffuseSamplerLocation = program.uniform("DiffuseSampler");
-        depthSamplerLocation = program.uniform("DepthSampler");
+        // Инициализация composite программы с JBU
+        GLShader compVertex = new GLShader(
+                GL20.GL_VERTEX_SHADER,
+                ResourceUtil.load("shaders/fullscreen.vert")
+        );
+        GLShader compFragment = new GLShader(
+                GL20.GL_FRAGMENT_SHADER,
+                ResourceUtil.load("shaders/fog_composite.frag")
+        );
+        compositeProgram = new GLProgram(compVertex, compFragment);
 
-        fogVolumeLocation = program.uniform("FogVolume");
-        lightVolumeLocation = program.uniform("LightVolume");
+        comp_diffuseSamplerLocation = compositeProgram.uniform("DiffuseSampler");
+        comp_fogSamplerLocation = compositeProgram.uniform("FogSampler");
+        comp_depthSamplerLocation = compositeProgram.uniform("DepthSampler");
+        comp_scaledDepthSamplerLocation = compositeProgram.uniform("ScaledDepthSampler");
+        comp_screenSizeLocation = compositeProgram.uniform("ScreenSize");
+        comp_scaledScreenSizeLocation = compositeProgram.uniform("ScaledScreenSize");
+        comp_inverseProjectionLocation = compositeProgram.uniform("InverseProjection");
 
-        fogOriginLocation = program.uniform("FogOrigin");
-        ringOffsetLocation = program.uniform("RingBlockOffset");
+        compVertex.delete();
+        compFragment.delete();
 
-        cameraPositionLocation = program.uniform("CameraPosition");
-        screenSizeLocation = program.uniform("ScreenSize");
+        GLShader ddVertex = new GLShader(
+                GL20.GL_VERTEX_SHADER,
+                ResourceUtil.load("shaders/fullscreen.vert")
+        );
+        GLShader ddFragment = new GLShader(
+                GL20.GL_FRAGMENT_SHADER,
+                ResourceUtil.load("shaders/depth_downsample.frag")
+        );
+        depthDownsampleProgram = new GLProgram(ddVertex, ddFragment);
 
-        viewLocation = program.uniform("View");
-        inverseViewLocation = program.uniform("InverseView");
+        dd_depthSamplerLocation = depthDownsampleProgram.uniform("DepthSampler");
+        dd_screenSizeLocation = depthDownsampleProgram.uniform("ScreenSize");
 
-        fogColorLocation = program.uniform("FogColor");
-        skyBrightnessLocation = program.uniform("SkyBrightness");
+        ddVertex.delete();
+        ddFragment.delete();
 
         FullscreenQuad.init();
 
-        vertex.delete();
-        fragment.delete();
+        System.out.println("VEILA shaders compiled!");
+    }
 
-        System.out.println("VEILA shader compiled!");
+    private static void initScaledFramebuffer(int width, int height) {
+        scaledWidth = (int)(width * scale);
+        scaledHeight = (int)(height * scale);
+
+        scaledFBO = GL30.glGenFramebuffers();
+        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, scaledFBO);
+
+        scaledTexture = GL11.glGenTextures();
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, scaledTexture);
+        GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL30.GL_RGBA16F, scaledWidth, scaledHeight, 0, GL11.GL_RGBA, GL11.GL_FLOAT, 0);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+
+        GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, scaledTexture, 0);
+
+        // Half-res depth buffer
+        scaledDepthTexture = GL11.glGenTextures();
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, scaledDepthTexture);
+        GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL30.GL_R32F, scaledWidth, scaledHeight, 0, GL11.GL_RED, GL11.GL_FLOAT, 0);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+
+        GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT1, GL11.GL_TEXTURE_2D, scaledDepthTexture, 0);
+
+        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
     }
 
     public static void render(float tickDelta) {
-
-        if (program == null)
+        if (raymarchProgram == null)
             return;
 
         MinecraftClient client = MinecraftClient.getInstance();
@@ -141,174 +207,176 @@ public class PostProcessingManager {
         int width = framebuffer.textureWidth;
         int height = framebuffer.textureHeight;
 
-        GL30.glBindFramebuffer(
-                GL30.GL_READ_FRAMEBUFFER,
-                framebuffer.fbo
-        );
+        // Инициализация scaled фреймбуфера
+        if (scaledFBO == 0 || scaledWidth != (int)(width * scale) || scaledHeight != (int)(height * scale)) {
+            if (scaledFBO != 0) {
+                GL30.glDeleteFramebuffers(scaledFBO);
+                GL11.glDeleteTextures(scaledTexture);
+                GL11.glDeleteTextures(scaledDepthTexture);
+            }
+            initScaledFramebuffer(width, height);
+        }
+
+        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, framebuffer.fbo);
 
         DepthCopy.init(width, height);
         DepthCopy.copy(width, height);
 
-        program.bind();
+        renderDepthDownsample(width, height);
 
-        /*
-         * Diffuse
-         */
+        // === Этап 1: Raymarching в scaled разрешении ===
+        renderRaymarching(tickDelta, client);
 
-        GL13.glActiveTexture(GL13.GL_TEXTURE0);
-        GL11.glBindTexture(
-                GL11.GL_TEXTURE_2D,
-                framebuffer.getColorAttachment()
-        );
-        GL20.glUniform1i(diffuseSamplerLocation, 0);
+        // === Этап 2: Композитинг с JBU в полном разрешении ===
+        renderComposite(framebuffer, width, height);
 
-        /*
-         * Depth
-         */
-
-        GL13.glActiveTexture(GL13.GL_TEXTURE1);
-        GL11.glBindTexture(
-                GL11.GL_TEXTURE_2D,
-                DepthCopy.getTexture()
-        );
-        GL20.glUniform1i(depthSamplerLocation, 1);
-
-        GL13.glActiveTexture(GL13.GL_TEXTURE2);
-
-        GL11.glBindTexture(
-                GL12.GL_TEXTURE_3D,
-                FogSimulationManager.getCurrentDensityTexture()
-        );
-
-        GL20.glUniform1i(
-                fogVolumeLocation,
-                2
-        );
-
-        GL13.glActiveTexture(GL13.GL_TEXTURE3);
-        GL11.glBindTexture(
-                GL12.GL_TEXTURE_3D,
-                FogLightVolume.getTexture()
-        );
-        GL20.glUniform1i(lightVolumeLocation, 3);
-
-        GL20.glUniform2i(
-                fogOriginLocation,
-                FogSystem.originChunkX() * FogWorldVolume.CHUNK_SIZE,
-                FogSystem.originChunkZ() * FogWorldVolume.CHUNK_SIZE
-        );
-
-        GL20.glUniform2i(
-                ringOffsetLocation,
-                FogSystem.ringChunkOffsetX() * FogWorldVolume.CHUNK_SIZE,
-                FogSystem.ringChunkOffsetZ() * FogWorldVolume.CHUNK_SIZE
-        );
-
-        /*
-         * Матрицы
-         */
-
-        updateProjectionMatrices();
-
-        GL20.glUniformMatrix4fv(
-                projectionLocation,
-                false,
-                projectionBuffer
-        );
-
-        GL20.glUniformMatrix4fv(
-                inverseProjectionLocation,
-                false,
-                inverseProjectionBuffer
-        );
-
-        GL20.glUniformMatrix4fv(
-                viewLocation,
-                false,
-                viewBuffer
-        );
-
-        GL20.glUniformMatrix4fv(
-                inverseViewLocation,
-                false,
-                inverseViewBuffer
-        );
-
-        /*
-         * Камера
-         */
-
-        Camera camera = client.gameRenderer.getCamera();
-        Vec3d pos = camera.getPos();
-
-        GL20.glUniform3f(
-                cameraPositionLocation,
-                (float) pos.x,
-                (float) pos.y,
-                (float) pos.z
-        );
-
-        /*
-         * Размер экрана
-         */
-
-        GL20.glUniform2f(
-                screenSizeLocation,
-                width,
-                height
-        );
-
-        /*
-         * Цвет тумана
-         */
-
-        GL20.glUniform3f(
-                fogColorLocation,
-                fogR,
-                fogG,
-                fogB
-        );
-
-        /*
-         * Яркость тумана
-         */
-
-        GL20.glUniform1f(
-                skyBrightnessLocation,
-                client.world.getSkyBrightness(tickDelta)
-        );
-
-        FullscreenQuad.draw();
-
-        GL13.glActiveTexture(GL13.GL_TEXTURE3);
-        GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
-
-        GL13.glActiveTexture(GL13.GL_TEXTURE2);
-        GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
-
-        GL13.glActiveTexture(GL13.GL_TEXTURE1);
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
-
-        GL13.glActiveTexture(GL13.GL_TEXTURE0);
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
-
-        program.unbind();
-
-        GL30.glBindFramebuffer(
-                GL30.GL_READ_FRAMEBUFFER,
-                0
-        );
-
+        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
     }
 
+    private static void renderDepthDownsample(int width, int height) {
+        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, scaledFBO);
+
+        // Настраиваем draw buffers для MRT
+        GL30.glDrawBuffer(GL30.GL_COLOR_ATTACHMENT1);
+
+        GL11.glViewport(0, 0, scaledWidth, scaledHeight);
+        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+
+        depthDownsampleProgram.bind();
+
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, DepthCopy.getTexture());
+        GL20.glUniform1i(dd_depthSamplerLocation, 0);
+
+        GL20.glUniform2f(dd_screenSizeLocation, width, height);
+
+        FullscreenQuad.draw();
+
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+        depthDownsampleProgram.unbind();
+    }
+
+    private static void renderRaymarching(float tickDelta, MinecraftClient client) {
+        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, scaledFBO);
+
+        // Настраиваем draw buffer для raymarching
+        GL30.glDrawBuffer(GL30.GL_COLOR_ATTACHMENT0);
+
+        GL11.glViewport(0, 0, scaledWidth, scaledHeight);
+        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+
+        raymarchProgram.bind();
+
+        // Depth
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, scaledDepthTexture);
+        GL20.glUniform1i(rm_depthSamplerLocation, 0);
+
+        // Fog Volume
+        GL13.glActiveTexture(GL13.GL_TEXTURE1);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, FogSimulationManager.getCurrentDensityTexture());
+        GL20.glUniform1i(rm_fogVolumeLocation, 1);
+
+        // Light Volume
+        GL13.glActiveTexture(GL13.GL_TEXTURE2);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, FogLightVolume.getTexture());
+        GL20.glUniform1i(rm_lightVolumeLocation, 2);
+
+        GL20.glUniform2i(rm_fogOriginLocation,
+                FogSystem.originChunkX() * FogWorldVolume.CHUNK_SIZE,
+                FogSystem.originChunkZ() * FogWorldVolume.CHUNK_SIZE);
+
+        GL20.glUniform2i(rm_ringOffsetLocation,
+                FogSystem.ringChunkOffsetX() * FogWorldVolume.CHUNK_SIZE,
+                FogSystem.ringChunkOffsetZ() * FogWorldVolume.CHUNK_SIZE);
+
+        // Матрицы
+        updateProjectionMatrices();
+        GL20.glUniformMatrix4fv(rm_projectionLocation, false, projectionBuffer);
+        GL20.glUniformMatrix4fv(rm_inverseProjectionLocation, false, inverseProjectionBuffer);
+        GL20.glUniformMatrix4fv(rm_viewLocation, false, viewBuffer);
+        GL20.glUniformMatrix4fv(rm_inverseViewLocation, false, inverseViewBuffer);
+
+        // Камера
+        Camera camera = client.gameRenderer.getCamera();
+        Vec3d pos = camera.getPos();
+        GL20.glUniform3f(rm_cameraPositionLocation, (float) pos.x, (float) pos.y, (float) pos.z);
+
+        // Размер экрана (scaled)
+        GL20.glUniform2f(rm_screenSizeLocation, scaledWidth, scaledHeight);
+
+        // Цвет тумана
+        GL20.glUniform3f(rm_fogColorLocation, fogR, fogG, fogB);
+
+        // Яркость неба
+        GL20.glUniform1f(rm_skyBrightnessLocation, client.world.getSkyBrightness(tickDelta));
+
+        FullscreenQuad.draw();
+
+        // Очистка текстур
+        GL13.glActiveTexture(GL13.GL_TEXTURE2);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
+        GL13.glActiveTexture(GL13.GL_TEXTURE1);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+
+        raymarchProgram.unbind();
+    }
+
+    private static void renderComposite(Framebuffer framebuffer, int width, int height) {
+        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer.fbo);
+        GL11.glViewport(0, 0, width, height);
+
+        compositeProgram.bind();
+
+        // Original scene (Diffuse)
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, framebuffer.getColorAttachment());
+        GL20.glUniform1i(comp_diffuseSamplerLocation, 0);
+
+        // Scaled fog results
+        GL13.glActiveTexture(GL13.GL_TEXTURE1);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, scaledTexture);
+        GL20.glUniform1i(comp_fogSamplerLocation, 1);
+
+        // Full-res depth для JBU
+        GL13.glActiveTexture(GL13.GL_TEXTURE2);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, DepthCopy.getTexture());
+        GL20.glUniform1i(comp_depthSamplerLocation, 2);
+
+        // Half-res depth для JBU
+        GL13.glActiveTexture(GL13.GL_TEXTURE3);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, scaledDepthTexture);
+        GL20.glUniform1i(comp_scaledDepthSamplerLocation, 3);
+
+        // Матрицы для линеаризации depth
+        updateProjectionMatrices();
+        GL20.glUniformMatrix4fv(comp_inverseProjectionLocation, false, inverseProjectionBuffer);
+
+        // Screen size
+        GL20.glUniform2f(comp_screenSizeLocation, width, height);
+        GL20.glUniform2f(comp_scaledScreenSizeLocation, scaledWidth, scaledHeight);
+
+        FullscreenQuad.draw();
+
+        // Очистка
+        GL13.glActiveTexture(GL13.GL_TEXTURE3);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+        GL13.glActiveTexture(GL13.GL_TEXTURE2);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+        GL13.glActiveTexture(GL13.GL_TEXTURE1);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+
+        compositeProgram.unbind();
+    }
+
     private static void updateProjectionMatrices() {
-
         projection.set(RenderSystem.getProjectionMatrix());
-
-        inverseProjection
-                .set(projection)
-                .invert();
+        inverseProjection.set(projection).invert();
 
         projectionBuffer.clear();
         projection.get(projectionBuffer);
@@ -318,12 +386,8 @@ public class PostProcessingManager {
     }
 
     public static void updateViewMatrix(Matrix4f matrix) {
-
         view.set(matrix);
-
-        inverseView
-                .set(matrix)
-                .invert();
+        inverseView.set(matrix).invert();
 
         viewBuffer.clear();
         view.get(viewBuffer);
@@ -331,5 +395,4 @@ public class PostProcessingManager {
         inverseViewBuffer.clear();
         inverseView.get(inverseViewBuffer);
     }
-
 }

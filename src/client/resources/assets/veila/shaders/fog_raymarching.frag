@@ -1,6 +1,5 @@
 #version 150
 
-uniform sampler2D DiffuseSampler;
 uniform sampler2D DepthSampler;
 uniform sampler3D FogVolume;
 uniform sampler3D LightVolume;
@@ -38,22 +37,9 @@ const float GAMMA = 2.0;
 
 const bool USE_JITTERING = false;
 
-// Физические коэффициенты volumetric rendering
-// EXTINCTION: насколько сильно туман поглощает/рассеивает свет (0.1-2.0)
-// Больше значение = туман сильнее затеняет далёкие объекты
 const float EXTINCTION_COEFF = 1.0;
-
-// SCATTERING: насколько сильно туман сам светится от источников
-// Обычно равен EXTINCTION (консервативная среда), но можно варьировать
 const float SCATTERING_COEFF = 1.0;
-
-// Ambient — базовое освещение среды (воздух, микрочастицы).
-// Не зависит от времени суток и от skyLight/blockLight.
-// Даёт минимальную видимость тумана даже в полной темноте.
 const float AMBIENT_INTENSITY = 0.10;
-
-// Порог transmittance для early termination (оптимизация)
-// Если transmittance упал ниже этого значения, дальнейшие шаги ничего не внесут
 const float MIN_TRANSMITTANCE = 0.01;
 
 //------------------------------------------------------------
@@ -145,8 +131,6 @@ float mapParameterToDistance(float t)
 
 void main()
 {
-    vec4 sceneColor = texture(DiffuseSampler, texCoord);
-
     vec3 worldPos = reconstructWorldPosition(texCoord);
     vec3 rayDir = normalize(worldPos - CameraPosition);
 
@@ -156,14 +140,10 @@ void main()
     vec3 samplePos = CameraPosition;
     float currentDistance = 0.0;
 
-    // Transmittance: сколько света от сцены дошло до текущего шага
-    // Начинается с 1.0 (всё доходит) и экспоненциально падает
     float transmittance = 1.0;
 
-    // Накопленный in-scattered свет (взвешенный по transmittance)
     float skyScattered = 0.0;
     float blockScattered = 0.0;
-
     float ambientScattered = 0.0;
 
     float jitter = 0.0;
@@ -192,36 +172,25 @@ void main()
 
         float d = density(samplePos);
 
-        // Оптическая толщина этого шага
         float opticalDepth = d * stepSize * EXTINCTION_COEFF;
 
         if (d > 0.0) {
-            // Получаем освещение в текущей точке
             vec2 lightValues = light(samplePos);
             float totalLightAtPoint = lightValues.x + lightValues.y;
 
-            // Базовая формула in-scattering для каждого источника
             float baseScattering = d * stepSize * SCATTERING_COEFF;
 
-            // In-scattering: свет, рассеянный в камерy из этого шага.
-            // Умножается на transmittance до этого шага (дальний туман затенён ближним).
-            // Умножается на плотность (больше частиц = больше рассеяния).
             float stepScattering = totalLightAtPoint * d * stepSize * SCATTERING_COEFF;
 
-            // Вклад ослабляется текущим transmittance
             skyScattered += lightValues.x * baseScattering * transmittance;
-            //Свет от блоков не должен делать значимо ярче те воксели, которые и так подсвечены солнцем. Солнечный свет очень яркий, с ним сложно сравниться
-            blockScattered += lightValues.y * baseScattering * transmittance*((lightValues.y-lightValues.x)*0.9+0.1);
+            blockScattered += lightValues.y * baseScattering * transmittance * ((lightValues.y - lightValues.x) * 0.9 + 0.1);
             ambientScattered += AMBIENT_INTENSITY * baseScattering * transmittance;
 
-            // Обновляем transmittance: Beer-Lambert law
             transmittance *= exp(-opticalDepth);
         }
 
         currentDistance = nextDistance;
 
-        // Early termination: если transmittance упал почти до нуля,
-        // дальние шаги ничего не внесут в итоговый цвет
         if (transmittance < MIN_TRANSMITTANCE) {
             transmittance = 0.0;
             break;
@@ -232,18 +201,10 @@ void main()
         }
     }
 
-    // Суммарное освещение, рассеянное в камеру
     float totalScattered = skyScattered + blockScattered + ambientScattered;
 
-    // Финальный цвет:
-    // - sceneColor × transmittance: сцена, ослабленная туманом (Beer-Lambert)
-    // - FogColor × totalScattered: свет, который рассеялся в тумане и попал в камеру
-    //
-    // Эта формула физически корректна:
-    // - Когда тумана нет (transmittance=1, scattered=0): result = sceneColor ✓
-    // - Когда туман очень плотный (transmittance=0): result = FogColor × scattered ✓
-    // - Фонарь в толще тумана: ближние слои дают scattered, дальние уже не видны
-    vec3 finalColor = sceneColor.rgb * transmittance + FogColor * totalScattered;
+    // Выводим: RGB = вложенный свет тумана, A = transmittance
+    vec3 fogColor = FogColor * totalScattered;
 
-    FragColor = vec4(finalColor, 1.0);
+    FragColor = vec4(fogColor, transmittance);
 }
