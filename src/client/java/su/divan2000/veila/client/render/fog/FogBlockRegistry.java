@@ -3,6 +3,7 @@ package su.divan2000.veila.client.render.fog;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.fluid.Fluid;
 import net.minecraft.fluid.Fluids;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.tag.BlockTags;
@@ -29,7 +30,8 @@ public final class FogBlockRegistry {
 
     public static byte getPackedProperties(BlockState state) {
         // СНАЧАЛА проверяем конкретно воду (waterlogged или обычный блок воды)
-        if (state.getFluidState().getFluid() == Fluids.WATER) {
+        Fluid fluid = state.getFluidState().getFluid();
+        if (fluid == Fluids.WATER || fluid == Fluids.FLOWING_WATER) {
             return WATER_VALUE;
         }
 
