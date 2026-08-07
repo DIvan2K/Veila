@@ -2,7 +2,8 @@
 
 uniform sampler2D DepthSampler;
 uniform sampler3D FogVolume;
-uniform sampler3D LightVolume;
+uniform sampler3D SkyLightVolume;
+uniform sampler3D BlockLightVolume;
 
 uniform mat4 InverseProjection;
 uniform mat4 InverseView;
@@ -41,6 +42,8 @@ const float EXTINCTION_COEFF = 1.0;
 const float SCATTERING_COEFF = 1.0;
 const float AMBIENT_INTENSITY = 0.10;
 const float MIN_TRANSMITTANCE = 0.01;
+
+const float AMBIENT_FOG = 0.01;
 
 //------------------------------------------------------------
 
@@ -96,7 +99,7 @@ float density(vec3 worldPos)
 {
     vec3 uv = worldToUV(worldPos);
     if (uv.x < 0.0) return 0.0;
-    return texture(FogVolume, uv).r;
+    return max(texture(FogVolume, uv).r, AMBIENT_FOG);
 }
 
 vec2 light(vec3 worldPos)
@@ -104,9 +107,8 @@ vec2 light(vec3 worldPos)
     vec3 uv = worldToUV(worldPos);
     if (uv.x < 0.0) return vec2(0.0);
 
-    vec2 rg = texture(LightVolume, uv).rg;
-    float blockNorm = rg.r;
-    float skyNorm = rg.g;
+    float blockNorm = texture(BlockLightVolume, uv).r;
+    float skyNorm = texture(SkyLightVolume, uv).r;
 
     float skyContribution = skyNorm * SkyBrightness;
 

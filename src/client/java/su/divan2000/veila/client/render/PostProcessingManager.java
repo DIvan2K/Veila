@@ -48,7 +48,8 @@ public class PostProcessingManager {
     private static int rm_inverseProjectionLocation;
     private static int rm_depthSamplerLocation;
     private static int rm_fogVolumeLocation;
-    private static int rm_lightVolumeLocation;
+    private static int rm_skyLightVolumeLocation;
+    private static int rm_blockLightVolumeLocation;
     private static int rm_fogOriginLocation;
     private static int rm_ringOffsetLocation;
     private static int rm_cameraPositionLocation;
@@ -105,7 +106,8 @@ public class PostProcessingManager {
         rm_inverseProjectionLocation = raymarchProgram.uniform("InverseProjection");
         rm_depthSamplerLocation = raymarchProgram.uniform("DepthSampler");
         rm_fogVolumeLocation = raymarchProgram.uniform("FogVolume");
-        rm_lightVolumeLocation = raymarchProgram.uniform("LightVolume");
+        rm_skyLightVolumeLocation = raymarchProgram.uniform("SkyLightVolume");
+        rm_blockLightVolumeLocation = raymarchProgram.uniform("BlockLightVolume");
         rm_fogOriginLocation = raymarchProgram.uniform("FogOrigin");
         rm_ringOffsetLocation = raymarchProgram.uniform("RingBlockOffset");
         rm_cameraPositionLocation = raymarchProgram.uniform("CameraPosition");
@@ -280,8 +282,12 @@ public class PostProcessingManager {
 
         // Light Volume
         GL13.glActiveTexture(GL13.GL_TEXTURE2);
-        GL11.glBindTexture(GL12.GL_TEXTURE_3D, FogLightVolume.getTexture());
-        GL20.glUniform1i(rm_lightVolumeLocation, 2);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, FogLightVolume.getSkyLightTexture());
+        GL20.glUniform1i(rm_skyLightVolumeLocation, 2);
+
+        GL13.glActiveTexture(GL13.GL_TEXTURE3);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, FogLightVolume.getBlockLightTexture());
+        GL20.glUniform1i(rm_blockLightVolumeLocation, 3);
 
         GL20.glUniform2i(rm_fogOriginLocation,
                 FogSystem.originChunkX() * FogWorldVolume.CHUNK_SIZE,
@@ -315,6 +321,8 @@ public class PostProcessingManager {
         FullscreenQuad.draw();
 
         // Очистка текстур
+        GL13.glActiveTexture(GL13.GL_TEXTURE3);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
         GL13.glActiveTexture(GL13.GL_TEXTURE2);
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
         GL13.glActiveTexture(GL13.GL_TEXTURE1);
