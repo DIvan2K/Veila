@@ -99,7 +99,7 @@ float density(vec3 worldPos)
 {
     vec3 uv = worldToUV(worldPos);
     if (uv.x < 0.0) return 0.0;
-    return max(texture(FogVolume, uv).r, AMBIENT_FOG);
+    return max(texture(BlockLightVolume, uv).r, 1.0-texture(SkyLightVolume, uv).r)*0.1;
 }
 
 vec2 light(vec3 worldPos)

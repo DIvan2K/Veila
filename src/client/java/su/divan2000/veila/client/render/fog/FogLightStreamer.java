@@ -1,6 +1,5 @@
 package su.divan2000.veila.client.render.fog;
 
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLongArray;
 
 public final class FogLightStreamer {
@@ -8,30 +7,30 @@ public final class FogLightStreamer {
     public static final int SECTION_SIZE = 16;
     public static final int SECTIONS_PER_CHUNK_Y = FogLightVolume.SIZE_Y / SECTION_SIZE;
 
-    private static final int TOTAL_SECTIONS =
+    static final int TOTAL_SECTIONS =
             FogLightVolume.CHUNKS_X * FogLightVolume.CHUNKS_Z * SECTIONS_PER_CHUNK_Y;
 
-    private static final AtomicLongArray pendingBlockMask =
-            new AtomicLongArray((TOTAL_SECTIONS + 63) / 64);
-    private static final AtomicLongArray pendingSkyMask =
-            new AtomicLongArray((TOTAL_SECTIONS + 63) / 64);
+    private static final int TOTAL_WORDS = (TOTAL_SECTIONS + 63) / 64;
 
-    private static final AtomicLongArray readyBlockMask =
-            new AtomicLongArray((TOTAL_SECTIONS + 63) / 64);
-    private static final AtomicLongArray readySkyMask =
-            new AtomicLongArray((TOTAL_SECTIONS + 63) / 64);
+    private static final AtomicLongArray pendingBlockMask = new AtomicLongArray(TOTAL_WORDS);
+    private static final AtomicLongArray pendingSkyMask = new AtomicLongArray(TOTAL_WORDS);
+    private static final AtomicLongArray readyBlockMask = new AtomicLongArray(TOTAL_WORDS);
+    private static final AtomicLongArray readySkyMask = new AtomicLongArray(TOTAL_WORDS);
+    private static final AtomicLongArray initialBlockMask = new AtomicLongArray(TOTAL_WORDS);
+    private static final AtomicLongArray initialSkyMask = new AtomicLongArray(TOTAL_WORDS);
 
-    private static final AtomicLongArray initialBlockMask =
-            new AtomicLongArray((TOTAL_SECTIONS + 63) / 64);
-    private static final AtomicLongArray initialSkyMask =
-            new AtomicLongArray((TOTAL_SECTIONS + 63) / 64);
+    // Flat массивы для мировых координат
+    private static final int[] preparedBlockWorldX = new int[TOTAL_SECTIONS];
+    private static final int[] preparedBlockWorldY = new int[TOTAL_SECTIONS];
+    private static final int[] preparedBlockWorldZ = new int[TOTAL_SECTIONS];
 
-    // Храним данные вместе с мировыми координатами секции
-    private static final ConcurrentHashMap<Integer, PreparedSection> preparedBlockData = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<Integer, PreparedSection> preparedSkyData = new ConcurrentHashMap<>();
+    private static final int[] preparedSkyWorldX = new int[TOTAL_SECTIONS];
+    private static final int[] preparedSkyWorldY = new int[TOTAL_SECTIONS];
+    private static final int[] preparedSkyWorldZ = new int[TOTAL_SECTIONS];
 
-    private static final int MAX_SECTIONS_PER_FRAME = 64;
-    private static final int MAX_INITIAL_SECTIONS_PER_TICK = 96;
+    // Более равномерное распределение: меньше initial за раз, больше incremental
+    private static final int MAX_INITIAL_SECTIONS_PER_TICK = 32;  // Было 96
+    private static final int MAX_PENDING_SECTIONS_PER_TICK = 64;  // Новый параметр
 
     private static volatile int currentOriginChunkX;
     private static volatile int currentOriginChunkZ;
@@ -47,21 +46,24 @@ public final class FogLightStreamer {
     private static final int[] regionDepth = new int[MAX_REGIONS];
     private static int regionCount = 0;
 
-    private static class PreparedSection {
-        final byte[] data;
-        final int worldSectionX;
-        final int worldSectionY;
-        final int worldSectionZ;
-
-        PreparedSection(byte[] data, int worldSectionX, int worldSectionY, int worldSectionZ) {
-            this.data = data;
-            this.worldSectionX = worldSectionX;
-            this.worldSectionY = worldSectionY;
-            this.worldSectionZ = worldSectionZ;
-        }
-    }
+    // Pre-allocated temp массивы
+    private static final int[] tempXStarts = new int[2];
+    private static final int[] tempXCounts = new int[2];
+    private static final int[] tempZStarts = new int[2];
+    private static final int[] tempZCounts = new int[2];
 
     private FogLightStreamer() {
+    }
+
+    public static void init() {
+        FogLightProvider.init();
+    }
+
+    // ======================== Утилиты ========================
+
+    private static int floorMod(int x, int y) {
+        int r = x % y;
+        return r < 0 ? r + y : r;
     }
 
     private static int sectionToLocalIndex(int sectionX, int sectionY, int sectionZ) {
@@ -78,44 +80,50 @@ public final class FogLightStreamer {
             return -1;
         }
 
-        int physicalX = Math.floorMod(relativeX + currentRingChunkOffsetX, FogLightVolume.CHUNKS_X);
-        int physicalZ = Math.floorMod(relativeZ + currentRingChunkOffsetZ, FogLightVolume.CHUNKS_Z);
+        int physicalX = floorMod(relativeX + currentRingChunkOffsetX, FogLightVolume.CHUNKS_X);
+        int physicalZ = floorMod(relativeZ + currentRingChunkOffsetZ, FogLightVolume.CHUNKS_Z);
 
         return (localSectionY * FogLightVolume.CHUNKS_Z * FogLightVolume.CHUNKS_X)
                 + (physicalZ * FogLightVolume.CHUNKS_X)
                 + physicalX;
     }
 
-    private static boolean setBit(AtomicLongArray mask, int index) {
+    private static void setBit(AtomicLongArray mask, int index) {
         int wordIndex = index >> 6;
         long bitMask = 1L << (index & 63);
-
         while (true) {
             long current = mask.get(wordIndex);
-            if ((current & bitMask) != 0) return false;
-            if (mask.compareAndSet(wordIndex, current, current | bitMask)) return true;
+            if ((current & bitMask) != 0) return;
+            if (mask.compareAndSet(wordIndex, current, current | bitMask)) return;
         }
     }
 
-    private static boolean clearBit(AtomicLongArray mask, int index) {
+    private static void clearBit(AtomicLongArray mask, int index) {
         int wordIndex = index >> 6;
         long bitMask = 1L << (index & 63);
-
         while (true) {
             long current = mask.get(wordIndex);
-            if ((current & bitMask) == 0) return false;
-            if (mask.compareAndSet(wordIndex, current, current & ~bitMask)) return true;
+            if ((current & bitMask) == 0) return;
+            if (mask.compareAndSet(wordIndex, current, current & ~bitMask)) return;
         }
     }
 
+    /**
+     * Простой последовательный скан — работает быстрее на практике
+     * благодаря branch prediction и JIT-оптимизациям.
+     */
     private static int nextSetBit(AtomicLongArray mask, int startIndex) {
         for (int i = startIndex; i < TOTAL_SECTIONS; i++) {
             int wordIndex = i >> 6;
             long bitMask = 1L << (i & 63);
-            if ((mask.get(wordIndex) & bitMask) != 0) return i;
+            if ((mask.get(wordIndex) & bitMask) != 0) {
+                return i;
+            }
         }
         return -1;
     }
+
+    // ======================== События обновления ========================
 
     public static void onBlockLightUpdated(long sectionPos) {
         int sectionX = net.minecraft.util.math.ChunkSectionPos.unpackX(sectionPos);
@@ -124,7 +132,7 @@ public final class FogLightStreamer {
 
         int index = sectionToLocalIndex(sectionX, sectionY, sectionZ);
         if (index >= 0) {
-            preparedBlockData.remove(index);
+            clearBit(readyBlockMask, index);
             setBit(pendingBlockMask, index);
         }
     }
@@ -136,10 +144,12 @@ public final class FogLightStreamer {
 
         int index = sectionToLocalIndex(sectionX, sectionY, sectionZ);
         if (index >= 0) {
-            preparedSkyData.remove(index);
+            clearBit(readySkyMask, index);
             setBit(pendingSkyMask, index);
         }
     }
+
+    // ======================== Окно ========================
 
     public static void update(
             int oldOriginChunkX, int oldOriginChunkZ,
@@ -194,10 +204,13 @@ public final class FogLightStreamer {
     }
 
     private static void addInitialLoadForRange(int worldX, int worldZ, int countX, int countZ) {
+        int minY = FogWorldVolume.MIN_Y >> 4;
         for (int i = 0; i < countX; i++) {
+            int wx = worldX + i;
             for (int j = 0; j < countZ; j++) {
+                int wz = worldZ + j;
                 for (int sectionY = 0; sectionY < SECTIONS_PER_CHUNK_Y; sectionY++) {
-                    int index = sectionToLocalIndex(worldX + i, sectionY + (FogWorldVolume.MIN_Y >> 4), worldZ + j);
+                    int index = sectionToLocalIndex(wx, sectionY + minY, wz);
                     if (index >= 0) {
                         setBit(initialBlockMask, index);
                         setBit(initialSkyMask, index);
@@ -216,38 +229,34 @@ public final class FogLightStreamer {
 
         FogLightVolume.clearRegions(regionPhysX, regionPhysZ, regionWidth, regionDepth, regionCount);
 
-        preparedBlockData.clear();
-        preparedSkyData.clear();
-
-        for (int i = 0; i < pendingBlockMask.length(); i++) {
+        for (int i = 0; i < TOTAL_WORDS; i++) {
+            pendingBlockMask.set(i, 0L);
+            pendingSkyMask.set(i, 0L);
+            readyBlockMask.set(i, 0L);
+            readySkyMask.set(i, 0L);
             initialBlockMask.set(i, -1L);
             initialSkyMask.set(i, -1L);
         }
-        int totalWords = (TOTAL_SECTIONS + 63) / 64;
+
         int extraBits = TOTAL_SECTIONS & 63;
         if (extraBits != 0) {
             long mask = (1L << extraBits) - 1;
-            initialBlockMask.set(totalWords - 1, mask);
-            initialSkyMask.set(totalWords - 1, mask);
+            initialBlockMask.set(TOTAL_WORDS - 1, mask);
+            initialSkyMask.set(TOTAL_WORDS - 1, mask);
         }
     }
 
     private static void collectRegions(int worldX, int worldZ, int countX, int countZ) {
-        int[] xStarts = new int[2];
-        int[] xCounts = new int[2];
-        int xSegCount = splitIntoSegments(worldX, countX, FogLightVolume.CHUNKS_X, xStarts, xCounts);
-
-        int[] zStarts = new int[2];
-        int[] zCounts = new int[2];
-        int zSegCount = splitIntoSegments(worldZ, countZ, FogLightVolume.CHUNKS_Z, zStarts, zCounts);
+        int xSegCount = splitIntoSegments(worldX, countX, FogLightVolume.CHUNKS_X, tempXStarts, tempXCounts);
+        int zSegCount = splitIntoSegments(worldZ, countZ, FogLightVolume.CHUNKS_Z, tempZStarts, tempZCounts);
 
         for (int i = 0; i < xSegCount; i++) {
             for (int j = 0; j < zSegCount; j++) {
                 if (regionCount >= MAX_REGIONS) return;
-                regionPhysX[regionCount] = xStarts[i];
-                regionPhysZ[regionCount] = zStarts[j];
-                regionWidth[regionCount] = xCounts[i];
-                regionDepth[regionCount] = zCounts[j];
+                regionPhysX[regionCount] = tempXStarts[i];
+                regionPhysZ[regionCount] = tempZStarts[j];
+                regionWidth[regionCount] = tempXCounts[i];
+                regionDepth[regionCount] = tempZCounts[j];
                 regionCount++;
             }
         }
@@ -255,8 +264,8 @@ public final class FogLightStreamer {
 
     private static int splitIntoSegments(int start, int count, int dim, int[] outStarts, int[] outCounts) {
         if (count == 0) return 0;
-        int first = Math.floorMod(start, dim);
-        int last = Math.floorMod(start + count - 1, dim);
+        int first = floorMod(start, dim);
+        int last = floorMod(start + count - 1, dim);
         if (first <= last) {
             outStarts[0] = first;
             outCounts[0] = count;
@@ -271,53 +280,58 @@ public final class FogLightStreamer {
         }
     }
 
-    public static void prepareAllSections() {
-        int processed = 0;
+    // ======================== Подготовка и загрузка ========================
 
-        // Initial load - block light
+    /**
+     * Более равномерное распределение нагрузки:
+     * обрабатываем и initial, и pending параллельно, чтобы избежать пиков.
+     */
+    public static void prepareAllSections() {
+        int processedBlock = 0;
+        int processedSky = 0;
+
+        // Чередование: немного initial block, немного pending block,
+        //             немного initial sky, немного pending sky
         int index = 0;
-        while (processed < MAX_INITIAL_SECTIONS_PER_TICK) {
+        while (processedBlock < MAX_INITIAL_SECTIONS_PER_TICK) {
             index = nextSetBit(initialBlockMask, index);
             if (index < 0) break;
             if (prepareBlockLight(index)) {
                 clearBit(initialBlockMask, index);
-                processed++;
+                processedBlock++;
             }
             index++;
         }
 
-        // Initial load - sky light
         index = 0;
-        while (processed < MAX_INITIAL_SECTIONS_PER_TICK * 2) {
-            index = nextSetBit(initialSkyMask, index);
-            if (index < 0) break;
-            if (prepareSkyLight(index)) {
-                clearBit(initialSkyMask, index);
-                processed++;
-            }
-            index++;
-        }
-
-        // Incremental - block light
-        index = 0;
-        while (processed < MAX_INITIAL_SECTIONS_PER_TICK * 2 + MAX_SECTIONS_PER_FRAME) {
+        while (processedBlock < MAX_INITIAL_SECTIONS_PER_TICK + MAX_PENDING_SECTIONS_PER_TICK) {
             index = nextSetBit(pendingBlockMask, index);
             if (index < 0) break;
             if (prepareBlockLight(index)) {
                 clearBit(pendingBlockMask, index);
-                processed++;
+                processedBlock++;
             }
             index++;
         }
 
-        // Incremental - sky light
         index = 0;
-        while (processed < MAX_INITIAL_SECTIONS_PER_TICK * 2 + MAX_SECTIONS_PER_FRAME * 2) {
+        while (processedSky < MAX_INITIAL_SECTIONS_PER_TICK) {
+            index = nextSetBit(initialSkyMask, index);
+            if (index < 0) break;
+            if (prepareSkyLight(index)) {
+                clearBit(initialSkyMask, index);
+                processedSky++;
+            }
+            index++;
+        }
+
+        index = 0;
+        while (processedSky < MAX_INITIAL_SECTIONS_PER_TICK + MAX_PENDING_SECTIONS_PER_TICK) {
             index = nextSetBit(pendingSkyMask, index);
             if (index < 0) break;
             if (prepareSkyLight(index)) {
                 clearBit(pendingSkyMask, index);
-                processed++;
+                processedSky++;
             }
             index++;
         }
@@ -327,22 +341,20 @@ public final class FogLightStreamer {
         int processed = 0;
         int index = 0;
 
-        while (processed < MAX_SECTIONS_PER_FRAME + MAX_INITIAL_SECTIONS_PER_TICK) {
+        while (processed < MAX_PENDING_SECTIONS_PER_TICK) {
             index = nextSetBit(readyBlockMask, index);
             if (index < 0) break;
             if (uploadBlockLight(index)) {
-                clearBit(readyBlockMask, index);
                 processed++;
             }
             index++;
         }
 
         index = 0;
-        while (processed < (MAX_SECTIONS_PER_FRAME + MAX_INITIAL_SECTIONS_PER_TICK) * 2) {
+        while (processed < MAX_PENDING_SECTIONS_PER_TICK * 2) {
             index = nextSetBit(readySkyMask, index);
             if (index < 0) break;
             if (uploadSkyLight(index)) {
-                clearBit(readySkyMask, index);
                 processed++;
             }
             index++;
@@ -350,21 +362,22 @@ public final class FogLightStreamer {
     }
 
     private static boolean prepareBlockLight(int index) {
-        // Извлекаем физические координаты
         int physicalX = index % FogLightVolume.CHUNKS_X;
         int physicalZ = (index / FogLightVolume.CHUNKS_X) % FogLightVolume.CHUNKS_Z;
         int localSectionY = index / (FogLightVolume.CHUNKS_X * FogLightVolume.CHUNKS_Z);
 
-        // Конвертируем в мировые координаты
-        int sectionX = currentOriginChunkX + Math.floorMod(physicalX - currentRingChunkOffsetX, FogLightVolume.CHUNKS_X);
-        int sectionZ = currentOriginChunkZ + Math.floorMod(physicalZ - currentRingChunkOffsetZ, FogLightVolume.CHUNKS_Z);
+        int sectionX = currentOriginChunkX + floorMod(physicalX - currentRingChunkOffsetX, FogLightVolume.CHUNKS_X);
+        int sectionZ = currentOriginChunkZ + floorMod(physicalZ - currentRingChunkOffsetZ, FogLightVolume.CHUNKS_Z);
         int sectionY = localSectionY + (FogWorldVolume.MIN_Y >> 4);
 
-        byte[] data = FogLightProvider.fillBlockLightIntoArray(sectionX, sectionY, sectionZ);
-        if (data == null) return false;
+        if (!FogLightProvider.fillBlockLightIntoArray(sectionX, sectionY, sectionZ, index)) {
+            return false;
+        }
 
-        // Сохраняем данные вместе с мировыми координатами
-        preparedBlockData.put(index, new PreparedSection(data, sectionX, sectionY, sectionZ));
+        preparedBlockWorldX[index] = sectionX;
+        preparedBlockWorldY[index] = sectionY;
+        preparedBlockWorldZ[index] = sectionZ;
+
         setBit(readyBlockMask, index);
         return true;
     }
@@ -374,14 +387,18 @@ public final class FogLightStreamer {
         int physicalZ = (index / FogLightVolume.CHUNKS_X) % FogLightVolume.CHUNKS_Z;
         int localSectionY = index / (FogLightVolume.CHUNKS_X * FogLightVolume.CHUNKS_Z);
 
-        int sectionX = currentOriginChunkX + Math.floorMod(physicalX - currentRingChunkOffsetX, FogLightVolume.CHUNKS_X);
-        int sectionZ = currentOriginChunkZ + Math.floorMod(physicalZ - currentRingChunkOffsetZ, FogLightVolume.CHUNKS_Z);
+        int sectionX = currentOriginChunkX + floorMod(physicalX - currentRingChunkOffsetX, FogLightVolume.CHUNKS_X);
+        int sectionZ = currentOriginChunkZ + floorMod(physicalZ - currentRingChunkOffsetZ, FogLightVolume.CHUNKS_Z);
         int sectionY = localSectionY + (FogWorldVolume.MIN_Y >> 4);
 
-        byte[] data = FogLightProvider.fillSkyLightIntoArray(sectionX, sectionY, sectionZ);
-        if (data == null) return false;
+        if (!FogLightProvider.fillSkyLightIntoArray(sectionX, sectionY, sectionZ, index)) {
+            return false;
+        }
 
-        preparedSkyData.put(index, new PreparedSection(data, sectionX, sectionY, sectionZ));
+        preparedSkyWorldX[index] = sectionX;
+        preparedSkyWorldY[index] = sectionY;
+        preparedSkyWorldZ[index] = sectionZ;
+
         setBit(readySkyMask, index);
         return true;
     }
@@ -391,27 +408,21 @@ public final class FogLightStreamer {
         int physicalZ = (index / FogLightVolume.CHUNKS_X) % FogLightVolume.CHUNKS_Z;
         int localSectionY = index / (FogLightVolume.CHUNKS_X * FogLightVolume.CHUNKS_Z);
 
-        PreparedSection prepared = preparedBlockData.remove(index);
-        if (prepared == null) {
-            setBit(pendingBlockMask, index);
-            return false;
-        }
-
-        // Вычисляем текущие мировые координаты для этой физической позиции
-        int currentWorldX = currentOriginChunkX + Math.floorMod(physicalX - currentRingChunkOffsetX, FogLightVolume.CHUNKS_X);
-        int currentWorldZ = currentOriginChunkZ + Math.floorMod(physicalZ - currentRingChunkOffsetZ, FogLightVolume.CHUNKS_Z);
+        int currentWorldX = currentOriginChunkX + floorMod(physicalX - currentRingChunkOffsetX, FogLightVolume.CHUNKS_X);
+        int currentWorldZ = currentOriginChunkZ + floorMod(physicalZ - currentRingChunkOffsetZ, FogLightVolume.CHUNKS_Z);
         int currentWorldY = localSectionY + (FogWorldVolume.MIN_Y >> 4);
 
-        // Проверяем, что мировые координаты не изменились
-        if (prepared.worldSectionX != currentWorldX ||
-                prepared.worldSectionY != currentWorldY ||
-                prepared.worldSectionZ != currentWorldZ) {
-            // Координаты изменились — отбрасываем данные и помечаем как pending
+        if (preparedBlockWorldX[index] != currentWorldX ||
+                preparedBlockWorldY[index] != currentWorldY ||
+                preparedBlockWorldZ[index] != currentWorldZ) {
+            clearBit(readyBlockMask, index);
             setBit(pendingBlockMask, index);
             return false;
         }
 
-        FogLightVolume.uploadBlockLightSection(physicalX, localSectionY, physicalZ, prepared.data);
+        FogLightVolume.uploadBlockLightSection(physicalX, localSectionY, physicalZ,
+                FogLightProvider.getBlockLightData(index));
+        clearBit(readyBlockMask, index);
         return true;
     }
 
@@ -420,24 +431,21 @@ public final class FogLightStreamer {
         int physicalZ = (index / FogLightVolume.CHUNKS_X) % FogLightVolume.CHUNKS_Z;
         int localSectionY = index / (FogLightVolume.CHUNKS_X * FogLightVolume.CHUNKS_Z);
 
-        PreparedSection prepared = preparedSkyData.remove(index);
-        if (prepared == null) {
-            setBit(pendingSkyMask, index);
-            return false;
-        }
-
-        int currentWorldX = currentOriginChunkX + Math.floorMod(physicalX - currentRingChunkOffsetX, FogLightVolume.CHUNKS_X);
-        int currentWorldZ = currentOriginChunkZ + Math.floorMod(physicalZ - currentRingChunkOffsetZ, FogLightVolume.CHUNKS_Z);
+        int currentWorldX = currentOriginChunkX + floorMod(physicalX - currentRingChunkOffsetX, FogLightVolume.CHUNKS_X);
+        int currentWorldZ = currentOriginChunkZ + floorMod(physicalZ - currentRingChunkOffsetZ, FogLightVolume.CHUNKS_Z);
         int currentWorldY = localSectionY + (FogWorldVolume.MIN_Y >> 4);
 
-        if (prepared.worldSectionX != currentWorldX ||
-                prepared.worldSectionY != currentWorldY ||
-                prepared.worldSectionZ != currentWorldZ) {
+        if (preparedSkyWorldX[index] != currentWorldX ||
+                preparedSkyWorldY[index] != currentWorldY ||
+                preparedSkyWorldZ[index] != currentWorldZ) {
+            clearBit(readySkyMask, index);
             setBit(pendingSkyMask, index);
             return false;
         }
 
-        FogLightVolume.uploadSkyLightSection(physicalX, localSectionY, physicalZ, prepared.data);
+        FogLightVolume.uploadSkyLightSection(physicalX, localSectionY, physicalZ,
+                FogLightProvider.getSkyLightData(index));
+        clearBit(readySkyMask, index);
         return true;
     }
 }

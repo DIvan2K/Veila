@@ -46,6 +46,7 @@ public final class FogSystem {
     private static void initialize() {
         FogWorldVolume.init();
         FogLightVolume.init();
+        FogLightStreamer.init();
         FogSimulationManager.init();
         initialized = true;
     }

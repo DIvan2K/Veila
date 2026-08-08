@@ -2,20 +2,14 @@ package su.divan2000.veila.client.render.fog;
 
 import net.minecraft.block.BlockState;
 
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicLongArray;
 
 public final class FogChunkStreamer {
 
-    private enum ChunkStatus {
-        PENDING,
-        LOADED
-    }
-
-    private static final ConcurrentLinkedQueue<BlockChangeEvent> blockChangeQueue =
-            new ConcurrentLinkedQueue<>();
-
     private static final int TOTAL_CHUNKS =
             FogWorldVolume.CHUNKS_X * FogWorldVolume.CHUNKS_Z;
+
+    private static final int TOTAL_WORDS = (TOTAL_CHUNKS + 63) / 64;
 
     private static final int CHUNK_DATA_SIZE =
             FogWorldVolume.CHUNK_SIZE *
@@ -24,12 +18,25 @@ public final class FogChunkStreamer {
 
     private static final int MAX_CHUNKS_PER_TICK = 4;
 
-    private static final ChunkStatus[] statuses = new ChunkStatus[TOTAL_CHUNKS];
-    private static final boolean[] readyToUpload = new boolean[TOTAL_CHUNKS];
+    // Битовые маски вместо массивов статусов
+    private static final AtomicLongArray pendingMask = new AtomicLongArray(TOTAL_WORDS);
+    private static final AtomicLongArray readyMask = new AtomicLongArray(TOTAL_WORDS);
 
+    // Pre-allocated массивы данных
     private static final byte[][] preparedData = new byte[TOTAL_CHUNKS][CHUNK_DATA_SIZE];
     private static final int[] preparedWorldChunkX = new int[TOTAL_CHUNKS];
     private static final int[] preparedWorldChunkZ = new int[TOTAL_CHUNKS];
+
+    // Ring buffer для block change events (без аллокаций)
+    private static final int EVENT_BUFFER_SIZE = 256;
+    private static final int[] eventChunkX = new int[EVENT_BUFFER_SIZE];
+    private static final int[] eventChunkZ = new int[EVENT_BUFFER_SIZE];
+    private static final int[] eventBlockX = new int[EVENT_BUFFER_SIZE];
+    private static final int[] eventBlockY = new int[EVENT_BUFFER_SIZE];
+    private static final int[] eventBlockZ = new int[EVENT_BUFFER_SIZE];
+    private static final BlockState[] eventState = new BlockState[EVENT_BUFFER_SIZE];
+    private static volatile int eventWriteIndex = 0;
+    private static volatile int eventReadIndex = 0;
 
     private static volatile int currentOriginChunkX;
     private static volatile int currentOriginChunkZ;
@@ -45,33 +52,81 @@ public final class FogChunkStreamer {
     private static final int[] regionDepth = new int[MAX_REGIONS];
     private static int regionCount = 0;
 
+    // Pre-allocated temp массивы
+    private static final int[] tempXStarts = new int[2];
+    private static final int[] tempXCounts = new int[2];
+    private static final int[] tempZStarts = new int[2];
+    private static final int[] tempZCounts = new int[2];
+
     private FogChunkStreamer() {
     }
 
-    private record BlockChangeEvent(
-            int chunkX,
-            int chunkZ,
-            int blockX,
-            int blockY,
-            int blockZ,
-            BlockState newState
-    ) {}
+    // ======================== Утилиты ========================
+
+    private static int floorMod(int x, int y) {
+        int r = x % y;
+        return r < 0 ? r + y : r;
+    }
+
+    private static void setBit(AtomicLongArray mask, int index) {
+        int wordIndex = index >> 6;
+        long bitMask = 1L << (index & 63);
+        while (true) {
+            long current = mask.get(wordIndex);
+            if ((current & bitMask) != 0) return;
+            if (mask.compareAndSet(wordIndex, current, current | bitMask)) return;
+        }
+    }
+
+    private static void clearBit(AtomicLongArray mask, int index) {
+        int wordIndex = index >> 6;
+        long bitMask = 1L << (index & 63);
+        while (true) {
+            long current = mask.get(wordIndex);
+            if ((current & bitMask) == 0) return;
+            if (mask.compareAndSet(wordIndex, current, current & ~bitMask)) return;
+        }
+    }
+
+    private static int nextSetBit(AtomicLongArray mask, int startIndex) {
+        for (int i = startIndex; i < TOTAL_CHUNKS; i++) {
+            int wordIndex = i >> 6;
+            long bitMask = 1L << (i & 63);
+            if ((mask.get(wordIndex) & bitMask) != 0) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    // ======================== События ========================
 
     public static void onBlockChanged(
             int chunkX, int chunkZ,
             int blockX, int blockY, int blockZ,
             BlockState newState
     ) {
-        blockChangeQueue.add(new BlockChangeEvent(chunkX, chunkZ, blockX, blockY, blockZ, newState));
+        int nextWrite = (eventWriteIndex + 1) % EVENT_BUFFER_SIZE;
+        if (nextWrite == eventReadIndex) {
+            // Буфер переполнен — пропускаем событие (или можно расширить буфер)
+            return;
+        }
+
+        eventChunkX[eventWriteIndex] = chunkX;
+        eventChunkZ[eventWriteIndex] = chunkZ;
+        eventBlockX[eventWriteIndex] = blockX;
+        eventBlockY[eventWriteIndex] = blockY;
+        eventBlockZ[eventWriteIndex] = blockZ;
+        eventState[eventWriteIndex] = newState;
+        eventWriteIndex = nextWrite;
     }
 
+    // ======================== Окно ========================
+
     public static void update(
-            int oldOriginChunkX,
-            int oldOriginChunkZ,
-            int newOriginChunkX,
-            int newOriginChunkZ,
-            int ringChunkOffsetX,
-            int ringChunkOffsetZ
+            int oldOriginChunkX, int oldOriginChunkZ,
+            int newOriginChunkX, int newOriginChunkZ,
+            int ringChunkOffsetX, int ringChunkOffsetZ
     ) {
         currentOriginChunkX = newOriginChunkX;
         currentOriginChunkZ = newOriginChunkZ;
@@ -79,7 +134,7 @@ public final class FogChunkStreamer {
         currentRingChunkOffsetZ = ringChunkOffsetZ;
 
         if (firstUpdate) {
-            markAllPending(newOriginChunkX, newOriginChunkZ);
+            markAllPending();
             firstUpdate = false;
             return;
         }
@@ -94,7 +149,7 @@ public final class FogChunkStreamer {
 
         if (Math.abs(dx) >= FogWorldVolume.CHUNKS_X ||
                 Math.abs(dz) >= FogWorldVolume.CHUNKS_Z) {
-            markAllPending(newOriginChunkX, newOriginChunkZ);
+            markAllPending();
             uploadReadyData();
             return;
         }
@@ -137,39 +192,62 @@ public final class FogChunkStreamer {
         uploadReadyData();
     }
 
-    private static void collectRegions(
-            int worldX, int worldZ,
-            int countX, int countZ
-    ) {
-        int[] xStarts = new int[2];
-        int[] xCounts = new int[2];
-        int xSegCount = splitIntoSegments(worldX, countX, FogWorldVolume.CHUNKS_X, xStarts, xCounts);
+    private static void markPendingRange(int worldX, int worldZ, int countX, int countZ) {
+        for (int i = 0; i < countX; i++) {
+            int wx = worldX + i;
+            for (int j = 0; j < countZ; j++) {
+                int wz = worldZ + j;
+                int physicalX = floorMod(wx, FogWorldVolume.CHUNKS_X);
+                int physicalZ = floorMod(wz, FogWorldVolume.CHUNKS_Z);
+                int physicalIndex = physicalZ * FogWorldVolume.CHUNKS_X + physicalX;
+                clearBit(readyMask, physicalIndex);
+                setBit(pendingMask, physicalIndex);
+            }
+        }
+    }
 
-        int[] zStarts = new int[2];
-        int[] zCounts = new int[2];
-        int zSegCount = splitIntoSegments(worldZ, countZ, FogWorldVolume.CHUNKS_Z, zStarts, zCounts);
+    private static void markAllPending() {
+        regionCount = 1;
+        regionPhysX[0] = 0;
+        regionPhysZ[0] = 0;
+        regionWidth[0] = FogWorldVolume.CHUNKS_X;
+        regionDepth[0] = FogWorldVolume.CHUNKS_Z;
+
+        for (int i = 0; i < TOTAL_WORDS; i++) {
+            pendingMask.set(i, -1L);
+            readyMask.set(i, 0L);
+        }
+
+        int extraBits = TOTAL_CHUNKS & 63;
+        if (extraBits != 0) {
+            long mask = (1L << extraBits) - 1;
+            pendingMask.set(TOTAL_WORDS - 1, mask);
+        }
+
+        FogWorldVolume.clearRegions(regionPhysX, regionPhysZ, regionWidth, regionDepth, regionCount);
+        FogDensityTextures.clearRegions(regionPhysX, regionPhysZ, regionWidth, regionDepth, regionCount);
+    }
+
+    private static void collectRegions(int worldX, int worldZ, int countX, int countZ) {
+        int xSegCount = splitIntoSegments(worldX, countX, FogWorldVolume.CHUNKS_X, tempXStarts, tempXCounts);
+        int zSegCount = splitIntoSegments(worldZ, countZ, FogWorldVolume.CHUNKS_Z, tempZStarts, tempZCounts);
 
         for (int i = 0; i < xSegCount; i++) {
             for (int j = 0; j < zSegCount; j++) {
                 if (regionCount >= MAX_REGIONS) return;
-                regionPhysX[regionCount] = xStarts[i];
-                regionPhysZ[regionCount] = zStarts[j];
-                regionWidth[regionCount] = xCounts[i];
-                regionDepth[regionCount] = zCounts[j];
+                regionPhysX[regionCount] = tempXStarts[i];
+                regionPhysZ[regionCount] = tempZStarts[j];
+                regionWidth[regionCount] = tempXCounts[i];
+                regionDepth[regionCount] = tempZCounts[j];
                 regionCount++;
             }
         }
     }
 
-    private static int splitIntoSegments(
-            int start, int count, int dim,
-            int[] outStarts, int[] outCounts
-    ) {
+    private static int splitIntoSegments(int start, int count, int dim, int[] outStarts, int[] outCounts) {
         if (count == 0) return 0;
-
-        int first = Math.floorMod(start, dim);
-        int last = Math.floorMod(start + count - 1, dim);
-
+        int first = floorMod(start, dim);
+        int last = floorMod(start + count - 1, dim);
         if (first <= last) {
             outStarts[0] = first;
             outCounts[0] = count;
@@ -184,74 +262,46 @@ public final class FogChunkStreamer {
         }
     }
 
-    private static void markPendingRange(
-            int worldX, int worldZ,
-            int countX, int countZ
-    ) {
-        for (int i = 0; i < countX; i++) {
-            for (int j = 0; j < countZ; j++) {
-                int wx = worldX + i;
-                int wz = worldZ + j;
-                int physicalX = Math.floorMod(wx, FogWorldVolume.CHUNKS_X);
-                int physicalZ = Math.floorMod(wz, FogWorldVolume.CHUNKS_Z);
-                int physicalIndex = physicalZ * FogWorldVolume.CHUNKS_X + physicalX;
-                statuses[physicalIndex] = ChunkStatus.PENDING;
-                readyToUpload[physicalIndex] = false;
-            }
-        }
-    }
-
-    private static void markAllPending(int originChunkX, int originChunkZ) {
-        regionCount = 1;
-        regionPhysX[0] = 0;
-        regionPhysZ[0] = 0;
-        regionWidth[0] = FogWorldVolume.CHUNKS_X;
-        regionDepth[0] = FogWorldVolume.CHUNKS_Z;
-
-        for (int i = 0; i < TOTAL_CHUNKS; i++) {
-            statuses[i] = ChunkStatus.PENDING;
-            readyToUpload[i] = false;
-        }
-
-        FogWorldVolume.clearRegions(regionPhysX, regionPhysZ, regionWidth, regionDepth, regionCount);
-        FogDensityTextures.clearRegions(regionPhysX, regionPhysZ, regionWidth, regionDepth, regionCount);
-    }
+    // ======================== Обработка ========================
 
     public static void processBlockChanges() {
-        BlockChangeEvent event;
-        while ((event = blockChangeQueue.poll()) != null) {
-            processSingleBlockChange(event);
-        }
-    }
-
-    private static void processSingleBlockChange(BlockChangeEvent event) {
         int originX = currentOriginChunkX;
         int originZ = currentOriginChunkZ;
         int ringOffsetX = currentRingChunkOffsetX;
         int ringOffsetZ = currentRingChunkOffsetZ;
 
-        int relativeX = event.chunkX() - originX;
-        int relativeZ = event.chunkZ() - originZ;
+        while (eventReadIndex != eventWriteIndex) {
+            int chunkX = eventChunkX[eventReadIndex];
+            int chunkZ = eventChunkZ[eventReadIndex];
+            int blockX = eventBlockX[eventReadIndex];
+            int blockY = eventBlockY[eventReadIndex];
+            int blockZ = eventBlockZ[eventReadIndex];
+            BlockState newState = eventState[eventReadIndex];
 
-        if (relativeX < 0 || relativeX >= FogWorldVolume.CHUNKS_X ||
-                relativeZ < 0 || relativeZ >= FogWorldVolume.CHUNKS_Z) {
-            return;
+            eventReadIndex = (eventReadIndex + 1) % EVENT_BUFFER_SIZE;
+
+            int relativeX = chunkX - originX;
+            int relativeZ = chunkZ - originZ;
+
+            if (relativeX < 0 || relativeX >= FogWorldVolume.CHUNKS_X ||
+                    relativeZ < 0 || relativeZ >= FogWorldVolume.CHUNKS_Z) {
+                continue;
+            }
+
+            int physicalX = floorMod(relativeX + ringOffsetX, FogWorldVolume.CHUNKS_X);
+            int physicalZ = floorMod(relativeZ + ringOffsetZ, FogWorldVolume.CHUNKS_Z);
+
+            int localX = blockX & 15;
+            int localZ = blockZ & 15;
+            int yIndex = blockY - FogWorldVolume.MIN_Y;
+
+            if (yIndex < 0 || yIndex >= FogWorldVolume.SIZE_Y) {
+                continue;
+            }
+
+            byte value = FogChunkProvider.computePackedVoxelValue(newState);
+            FogWorldVolume.updateSingleVoxel(physicalX, physicalZ, localX, yIndex, localZ, value);
         }
-
-        int physicalX = Math.floorMod(relativeX + ringOffsetX, FogWorldVolume.CHUNKS_X);
-        int physicalZ = Math.floorMod(relativeZ + ringOffsetZ, FogWorldVolume.CHUNKS_Z);
-
-        int localX = event.blockX() & 15;
-        int localZ = event.blockZ() & 15;
-        int yIndex = event.blockY() - FogWorldVolume.MIN_Y;
-
-        if (yIndex < 0 || yIndex >= FogWorldVolume.SIZE_Y) {
-            return;
-        }
-
-        byte value = FogChunkProvider.computePackedVoxelValue(event.newState());
-
-        FogWorldVolume.updateSingleVoxel(physicalX, physicalZ, localX, yIndex, localZ, value);
     }
 
     public static void processPending() {
@@ -261,34 +311,26 @@ public final class FogChunkStreamer {
         int ringOffsetZ = currentRingChunkOffsetZ;
 
         int processedCount = 0;
+        int index = 0;
 
-        for (int physicalIndex = 0; physicalIndex < TOTAL_CHUNKS; physicalIndex++) {
-            if (statuses[physicalIndex] != ChunkStatus.PENDING) {
-                continue;
-            }
+        while (processedCount < MAX_CHUNKS_PER_TICK) {
+            index = nextSetBit(pendingMask, index);
+            if (index < 0) break;
 
-            if (processedCount >= MAX_CHUNKS_PER_TICK) {
-                break;
-            }
+            int physicalX = index % FogWorldVolume.CHUNKS_X;
+            int physicalZ = index / FogWorldVolume.CHUNKS_X;
 
-            int physicalX = physicalIndex % FogWorldVolume.CHUNKS_X;
-            int physicalZ = physicalIndex / FogWorldVolume.CHUNKS_X;
+            int worldChunkX = originX + floorMod(physicalX - ringOffsetX, FogWorldVolume.CHUNKS_X);
+            int worldChunkZ = originZ + floorMod(physicalZ - ringOffsetZ, FogWorldVolume.CHUNKS_Z);
 
-            int worldChunkX = originX + Math.floorMod(
-                    physicalX - ringOffsetX,
-                    FogWorldVolume.CHUNKS_X
-            );
-            int worldChunkZ = originZ + Math.floorMod(
-                    physicalZ - ringOffsetZ,
-                    FogWorldVolume.CHUNKS_Z
-            );
-
-            if (FogChunkProvider.fillChunkIntoArray(worldChunkX, worldChunkZ, preparedData[physicalIndex])) {
-                preparedWorldChunkX[physicalIndex] = worldChunkX;
-                preparedWorldChunkZ[physicalIndex] = worldChunkZ;
-                readyToUpload[physicalIndex] = true;
+            if (FogChunkProvider.fillChunkIntoArray(worldChunkX, worldChunkZ, preparedData[index])) {
+                preparedWorldChunkX[index] = worldChunkX;
+                preparedWorldChunkZ[index] = worldChunkZ;
+                setBit(readyMask, index);
+                clearBit(pendingMask, index);
                 processedCount++;
             }
+            index++;
         }
     }
 
@@ -298,36 +340,28 @@ public final class FogChunkStreamer {
         int ringOffsetX = currentRingChunkOffsetX;
         int ringOffsetZ = currentRingChunkOffsetZ;
 
-        for (int physicalIndex = 0; physicalIndex < TOTAL_CHUNKS; physicalIndex++) {
-            if (!readyToUpload[physicalIndex]) {
-                continue;
+        int index = 0;
+        while (true) {
+            index = nextSetBit(readyMask, index);
+            if (index < 0) break;
+
+            int physicalX = index % FogWorldVolume.CHUNKS_X;
+            int physicalZ = index / FogWorldVolume.CHUNKS_X;
+
+            int currentWorldX = originX + floorMod(physicalX - ringOffsetX, FogWorldVolume.CHUNKS_X);
+            int currentWorldZ = originZ + floorMod(physicalZ - ringOffsetZ, FogWorldVolume.CHUNKS_Z);
+
+            if (preparedWorldChunkX[index] == currentWorldX &&
+                    preparedWorldChunkZ[index] == currentWorldZ) {
+
+                FogWorldVolume.uploadChunkFromArray(physicalX, physicalZ, preparedData[index]);
+                clearBit(readyMask, index);
+            } else {
+                // Координаты изменились — помечаем как pending заново
+                clearBit(readyMask, index);
+                setBit(pendingMask, index);
             }
-
-            int physicalX = physicalIndex % FogWorldVolume.CHUNKS_X;
-            int physicalZ = physicalIndex / FogWorldVolume.CHUNKS_X;
-
-            int currentWorldX = originX + Math.floorMod(
-                    physicalX - ringOffsetX,
-                    FogWorldVolume.CHUNKS_X
-            );
-            int currentWorldZ = originZ + Math.floorMod(
-                    physicalZ - ringOffsetZ,
-                    FogWorldVolume.CHUNKS_Z
-            );
-
-            if (preparedWorldChunkX[physicalIndex] == currentWorldX &&
-                    preparedWorldChunkZ[physicalIndex] == currentWorldZ) {
-
-                FogWorldVolume.uploadChunkFromArray(
-                        physicalX,
-                        physicalZ,
-                        preparedData[physicalIndex]
-                );
-
-                statuses[physicalIndex] = ChunkStatus.LOADED;
-            }
-
-            readyToUpload[physicalIndex] = false;
+            index++;
         }
     }
 }
