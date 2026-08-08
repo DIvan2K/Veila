@@ -80,6 +80,31 @@ public final class FogSimulationShader {
             float downDiffusion,
             float horizontalDiffusion
     ) {
+        simulateRange(
+                0,
+                FogWorldVolume.SIZE_Z,
+                globalEmissionMultiplier,
+                globalAbsorptionMultiplier,
+                globalDecay,
+                diffusionRate,
+                upDiffusion,
+                downDiffusion,
+                horizontalDiffusion
+        );
+        FogDensityTextures.swap();
+    }
+
+    public static void simulateRange(
+            int startZ,
+            int endZ,
+            float globalEmissionMultiplier,
+            float globalAbsorptionMultiplier,
+            float globalDecay,
+            float diffusionRate,
+            float upDiffusion,
+            float downDiffusion,
+            float horizontalDiffusion
+    ) {
         if (program == null) return;
 
         int fogRead = FogDensityTextures.getReadTexture();
@@ -172,7 +197,10 @@ public final class FogSimulationShader {
         // РЕНДЕРИНГ
         // ========================================
 
-        for (int z = 0; z < FogWorldVolume.SIZE_Z; z++) {
+        int clampedStartZ = Math.max(0, Math.min(FogWorldVolume.SIZE_Z, startZ));
+        int clampedEndZ = Math.max(clampedStartZ, Math.min(FogWorldVolume.SIZE_Z, endZ));
+
+        for (int z = clampedStartZ; z < clampedEndZ; z++) {
             GL30.glFramebufferTexture3D(
                     GL30.GL_FRAMEBUFFER,
                     GL30.GL_COLOR_ATTACHMENT0,
@@ -237,7 +265,5 @@ public final class FogSimulationShader {
         // Восстанавливаем depth mask
         GL11.glDepthMask(previousDepthMask);
 
-        // Меняем текстуры местами
-        FogDensityTextures.swap();
     }
 }
