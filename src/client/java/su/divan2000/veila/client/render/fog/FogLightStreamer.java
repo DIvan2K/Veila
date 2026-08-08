@@ -18,6 +18,7 @@ public final class FogLightStreamer {
     private static final AtomicLongArray readySkyMask = new AtomicLongArray(TOTAL_WORDS);
     private static final AtomicLongArray initialBlockMask = new AtomicLongArray(TOTAL_WORDS);
     private static final AtomicLongArray initialSkyMask = new AtomicLongArray(TOTAL_WORDS);
+    private static final Object sharedStateLock = new Object();
 
     // Flat массивы для мировых координат
     private static final int[] preparedBlockWorldX = new int[TOTAL_SECTIONS];
@@ -159,50 +160,52 @@ public final class FogLightStreamer {
             int newOriginChunkX, int newOriginChunkZ,
             int ringChunkOffsetX, int ringChunkOffsetZ
     ) {
-        currentOriginChunkX = newOriginChunkX;
-        currentOriginChunkZ = newOriginChunkZ;
-        currentRingChunkOffsetX = ringChunkOffsetX;
-        currentRingChunkOffsetZ = ringChunkOffsetZ;
+        synchronized (sharedStateLock) {
+            currentOriginChunkX = newOriginChunkX;
+            currentOriginChunkZ = newOriginChunkZ;
+            currentRingChunkOffsetX = ringChunkOffsetX;
+            currentRingChunkOffsetZ = ringChunkOffsetZ;
 
-        if (firstUpdate) {
-            markAllPending();
-            firstUpdate = false;
-            return;
-        }
+            if (firstUpdate) {
+                markAllPending();
+                firstUpdate = false;
+                return;
+            }
 
-        int dx = newOriginChunkX - oldOriginChunkX;
-        int dz = newOriginChunkZ - oldOriginChunkZ;
+            int dx = newOriginChunkX - oldOriginChunkX;
+            int dz = newOriginChunkZ - oldOriginChunkZ;
 
-        if (dx == 0 && dz == 0) return;
+            if (dx == 0 && dz == 0) return;
 
-        if (Math.abs(dx) >= FogLightVolume.CHUNKS_X || Math.abs(dz) >= FogLightVolume.CHUNKS_Z) {
-            markAllPending();
-            return;
-        }
+            if (Math.abs(dx) >= FogLightVolume.CHUNKS_X || Math.abs(dz) >= FogLightVolume.CHUNKS_Z) {
+                markAllPending();
+                return;
+            }
 
-        regionCount = 0;
+            regionCount = 0;
 
-        if (dx > 0) {
-            int worldX = newOriginChunkX + FogLightVolume.CHUNKS_X - dx;
-            collectRegions(worldX, newOriginChunkZ, dx, FogLightVolume.CHUNKS_Z);
-            addInitialLoadForRange(worldX, newOriginChunkZ, dx, FogLightVolume.CHUNKS_Z);
-        }
-        if (dx < 0) {
-            collectRegions(newOriginChunkX, newOriginChunkZ, -dx, FogLightVolume.CHUNKS_Z);
-            addInitialLoadForRange(newOriginChunkX, newOriginChunkZ, -dx, FogLightVolume.CHUNKS_Z);
-        }
-        if (dz > 0) {
-            int worldZ = newOriginChunkZ + FogLightVolume.CHUNKS_Z - dz;
-            collectRegions(newOriginChunkX, worldZ, FogLightVolume.CHUNKS_X, dz);
-            addInitialLoadForRange(newOriginChunkX, worldZ, FogLightVolume.CHUNKS_X, dz);
-        }
-        if (dz < 0) {
-            collectRegions(newOriginChunkX, newOriginChunkZ, FogLightVolume.CHUNKS_X, -dz);
-            addInitialLoadForRange(newOriginChunkX, newOriginChunkZ, FogLightVolume.CHUNKS_X, -dz);
-        }
+            if (dx > 0) {
+                int worldX = newOriginChunkX + FogLightVolume.CHUNKS_X - dx;
+                collectRegions(worldX, newOriginChunkZ, dx, FogLightVolume.CHUNKS_Z);
+                addInitialLoadForRange(worldX, newOriginChunkZ, dx, FogLightVolume.CHUNKS_Z);
+            }
+            if (dx < 0) {
+                collectRegions(newOriginChunkX, newOriginChunkZ, -dx, FogLightVolume.CHUNKS_Z);
+                addInitialLoadForRange(newOriginChunkX, newOriginChunkZ, -dx, FogLightVolume.CHUNKS_Z);
+            }
+            if (dz > 0) {
+                int worldZ = newOriginChunkZ + FogLightVolume.CHUNKS_Z - dz;
+                collectRegions(newOriginChunkX, worldZ, FogLightVolume.CHUNKS_X, dz);
+                addInitialLoadForRange(newOriginChunkX, worldZ, FogLightVolume.CHUNKS_X, dz);
+            }
+            if (dz < 0) {
+                collectRegions(newOriginChunkX, newOriginChunkZ, FogLightVolume.CHUNKS_X, -dz);
+                addInitialLoadForRange(newOriginChunkX, newOriginChunkZ, FogLightVolume.CHUNKS_X, -dz);
+            }
 
-        if (regionCount > 0) {
-            FogLightVolume.clearRegions(regionPhysX, regionPhysZ, regionWidth, regionDepth, regionCount);
+            if (regionCount > 0) {
+                FogLightVolume.clearRegions(regionPhysX, regionPhysZ, regionWidth, regionDepth, regionCount);
+            }
         }
     }
 
@@ -290,90 +293,94 @@ public final class FogLightStreamer {
      * обрабатываем и initial, и pending параллельно, чтобы избежать пиков.
      */
     public static void prepareAllSections() {
-        int processedBlock = 0;
-        int processedSky = 0;
+        synchronized (sharedStateLock) {
+            int processedBlock = 0;
+            int processedSky = 0;
 
-        // Чередование: немного initial block, немного pending block,
-        //             немного initial sky, немного pending sky
-        int index = 0;
-        int initialLimit = MAX_INITIAL_SECTIONS_PER_TICK + (burstFrames > 0 ? MAX_INITIAL_SECTIONS_PER_TICK : 0);
-        while (processedBlock < initialLimit) {
-            index = nextSetBit(initialBlockMask, index);
-            if (index < 0) break;
-            if (prepareBlockLight(index)) {
-                clearBit(initialBlockMask, index);
-                processedBlock++;
+            // Чередование: немного initial block, немного pending block,
+            //             немного initial sky, немного pending sky
+            int index = 0;
+            int initialLimit = MAX_INITIAL_SECTIONS_PER_TICK + (burstFrames > 0 ? MAX_INITIAL_SECTIONS_PER_TICK : 0);
+            while (processedBlock < initialLimit) {
+                index = nextSetBit(initialBlockMask, index);
+                if (index < 0) break;
+                if (prepareBlockLight(index)) {
+                    clearBit(initialBlockMask, index);
+                    processedBlock++;
+                }
+                index++;
             }
-            index++;
-        }
 
-        index = 0;
-        int pendingLimit = MAX_INITIAL_SECTIONS_PER_TICK + MAX_PENDING_SECTIONS_PER_TICK + (burstFrames > 0 ? MAX_PENDING_SECTIONS_PER_TICK : 0);
-        while (processedBlock < pendingLimit) {
-            index = nextSetBit(pendingBlockMask, index);
-            if (index < 0) break;
-            if (prepareBlockLight(index)) {
-                clearBit(pendingBlockMask, index);
-                processedBlock++;
+            index = 0;
+            int pendingLimit = MAX_INITIAL_SECTIONS_PER_TICK + MAX_PENDING_SECTIONS_PER_TICK + (burstFrames > 0 ? MAX_PENDING_SECTIONS_PER_TICK : 0);
+            while (processedBlock < pendingLimit) {
+                index = nextSetBit(pendingBlockMask, index);
+                if (index < 0) break;
+                if (prepareBlockLight(index)) {
+                    clearBit(pendingBlockMask, index);
+                    processedBlock++;
+                }
+                index++;
             }
-            index++;
-        }
 
-        index = 0;
-        int initialSkyLimit = MAX_INITIAL_SECTIONS_PER_TICK + (burstFrames > 0 ? MAX_INITIAL_SECTIONS_PER_TICK : 0);
-        while (processedSky < initialSkyLimit) {
-            index = nextSetBit(initialSkyMask, index);
-            if (index < 0) break;
-            if (prepareSkyLight(index)) {
-                clearBit(initialSkyMask, index);
-                processedSky++;
+            index = 0;
+            int initialSkyLimit = MAX_INITIAL_SECTIONS_PER_TICK + (burstFrames > 0 ? MAX_INITIAL_SECTIONS_PER_TICK : 0);
+            while (processedSky < initialSkyLimit) {
+                index = nextSetBit(initialSkyMask, index);
+                if (index < 0) break;
+                if (prepareSkyLight(index)) {
+                    clearBit(initialSkyMask, index);
+                    processedSky++;
+                }
+                index++;
             }
-            index++;
-        }
 
-        index = 0;
-        int pendingSkyLimit = MAX_INITIAL_SECTIONS_PER_TICK + MAX_PENDING_SECTIONS_PER_TICK + (burstFrames > 0 ? MAX_PENDING_SECTIONS_PER_TICK : 0);
-        while (processedSky < pendingSkyLimit) {
-            index = nextSetBit(pendingSkyMask, index);
-            if (index < 0) break;
-            if (prepareSkyLight(index)) {
-                clearBit(pendingSkyMask, index);
-                processedSky++;
+            index = 0;
+            int pendingSkyLimit = MAX_INITIAL_SECTIONS_PER_TICK + MAX_PENDING_SECTIONS_PER_TICK + (burstFrames > 0 ? MAX_PENDING_SECTIONS_PER_TICK : 0);
+            while (processedSky < pendingSkyLimit) {
+                index = nextSetBit(pendingSkyMask, index);
+                if (index < 0) break;
+                if (prepareSkyLight(index)) {
+                    clearBit(pendingSkyMask, index);
+                    processedSky++;
+                }
+                index++;
             }
-            index++;
+            if (burstFrames > 0) burstFrames--;
         }
-        if (burstFrames > 0) burstFrames--;
     }
 
     public static void uploadReadySections() {
-        int processedBlock = 0;
-        int processedSky = 0;
-        int index = 0;
-        FogLightVolume.beginUpload(FogLightVolume.getBlockLightTexture());
-        int blockLimit = MAX_READY_BLOCK_SECTIONS_PER_TICK + (burstFrames > 0 ? MAX_READY_BLOCK_SECTIONS_PER_TICK : 0);
-        while (processedBlock < blockLimit) {
-            index = nextSetBit(readyBlockMask, index);
-            if (index < 0) break;
-            if (uploadBlockLight(index)) {
-                processedBlock++;
+        synchronized (sharedStateLock) {
+            int processedBlock = 0;
+            int processedSky = 0;
+            int index = 0;
+            FogLightVolume.beginUpload(FogLightVolume.getBlockLightTexture());
+            int blockLimit = MAX_READY_BLOCK_SECTIONS_PER_TICK + (burstFrames > 0 ? MAX_READY_BLOCK_SECTIONS_PER_TICK : 0);
+            while (processedBlock < blockLimit) {
+                index = nextSetBit(readyBlockMask, index);
+                if (index < 0) break;
+                if (uploadBlockLight(index)) {
+                    processedBlock++;
+                }
+                index++;
             }
-            index++;
-        }
-        FogLightVolume.endUpload();
+            FogLightVolume.endUpload();
 
-        index = 0;
-        FogLightVolume.beginUpload(FogLightVolume.getSkyLightTexture());
-        int skyLimit = MAX_READY_SKY_SECTIONS_PER_TICK + (burstFrames > 0 ? MAX_READY_SKY_SECTIONS_PER_TICK : 0);
-        while (processedSky < skyLimit) {
-            index = nextSetBit(readySkyMask, index);
-            if (index < 0) break;
-            if (uploadSkyLight(index)) {
-                processedSky++;
+            index = 0;
+            FogLightVolume.beginUpload(FogLightVolume.getSkyLightTexture());
+            int skyLimit = MAX_READY_SKY_SECTIONS_PER_TICK + (burstFrames > 0 ? MAX_READY_SKY_SECTIONS_PER_TICK : 0);
+            while (processedSky < skyLimit) {
+                index = nextSetBit(readySkyMask, index);
+                if (index < 0) break;
+                if (uploadSkyLight(index)) {
+                    processedSky++;
+                }
+                index++;
             }
-            index++;
+            FogLightVolume.endUpload();
+            if (burstFrames > 0) burstFrames--;
         }
-        FogLightVolume.endUpload();
-        if (burstFrames > 0) burstFrames--;
     }
 
     public static void setBurst(int frames) {

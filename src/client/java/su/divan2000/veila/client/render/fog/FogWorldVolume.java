@@ -42,8 +42,9 @@ public final class FogWorldVolume {
 
     // PBO для быстрой очистки регионов
     private static int clearPBO = -1;
-    // PBO для загрузки чанков
-    private static int uploadPBO = -1;
+    // Ring of PBOs for chunk uploads to avoid overwriting a buffer while the GPU is still using it
+    private static final int[] uploadPBOs = new int[3];
+    private static int uploadPBOIndex = 0;
     private static final int MAX_CLEAR_SIZE = SIZE_X * SIZE_Y * SIZE_Z;
 
     private FogWorldVolume() {
@@ -213,10 +214,11 @@ public final class FogWorldVolume {
             int textureChunkZ,
             byte[] data
     ) {
-        // Use PBO to upload without stalling the driver
-        if (uploadPBO != -1) {
-            GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, uploadPBO);
-            // Orphan and allocate
+        // Use a ring of PBOs so one upload never overwrites another still pending on the GPU
+        if (uploadPBOs[0] != 0) {
+            int pbo = uploadPBOs[uploadPBOIndex % uploadPBOs.length];
+            uploadPBOIndex++;
+            GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, pbo);
             GL15.glBufferData(GL31.GL_PIXEL_UNPACK_BUFFER, CHUNK_SIZE * SIZE_Y * CHUNK_SIZE, GL15.GL_STREAM_DRAW);
             ByteBuffer mapped = GL15.glMapBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, GL15.GL_WRITE_ONLY);
             if (mapped != null) {
@@ -263,10 +265,11 @@ public final class FogWorldVolume {
     }
 
     private static void initUploadPBO() {
-        if (uploadPBO != -1) return;
-        uploadPBO = GL15.glGenBuffers();
-        GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, uploadPBO);
-        GL15.glBufferData(GL31.GL_PIXEL_UNPACK_BUFFER, CHUNK_SIZE * SIZE_Y * CHUNK_SIZE, GL15.GL_STREAM_DRAW);
+        for (int i = 0; i < uploadPBOs.length; i++) {
+            uploadPBOs[i] = GL15.glGenBuffers();
+            GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, uploadPBOs[i]);
+            GL15.glBufferData(GL31.GL_PIXEL_UNPACK_BUFFER, CHUNK_SIZE * SIZE_Y * CHUNK_SIZE, GL15.GL_STREAM_DRAW);
+        }
         GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, 0);
     }
 
