@@ -6,6 +6,7 @@ import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
+// No GL43 usage: keep compatibility with OpenGL 3.2
 
 import java.nio.ByteBuffer;
 
@@ -43,6 +44,8 @@ public final class FogLightVolume {
     // PBO для быстрой очистки
     private static int clearBlockPBO = -1;
     private static int clearSkyPBO = -1;
+    // PBO для загрузки секций
+    private static int uploadPBO = -1;
 
     // Буферы для загрузки секций
     private static final ByteBuffer BLOCK_SECTION_UPLOAD_BUFFER =
@@ -92,6 +95,7 @@ public final class FogLightVolume {
         if (blockLightTexture != -1) return;
 
         initClearPBOs();
+        initUploadPBO();
 
         // Block light texture
         blockLightTexture = GL11.glGenTextures();
@@ -177,20 +181,14 @@ public final class FogLightVolume {
         BLOCK_SECTION_UPLOAD_BUFFER.put(data);
         BLOCK_SECTION_UPLOAD_BUFFER.flip();
 
-        GL11.glBindTexture(GL12.GL_TEXTURE_3D, blockLightTexture);
-        GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
-        GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
-        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
-        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0);
-
+        beginUpload(blockLightTexture);
         GL30.glTexSubImage3D(
                 GL12.GL_TEXTURE_3D, 0,
                 textureSectionX * CHUNK_SIZE, textureSectionY * 16, textureSectionZ * CHUNK_SIZE,
                 16, 16, 16,
                 GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, BLOCK_SECTION_UPLOAD_BUFFER
         );
-
-        GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
+        endUpload();
     }
 
     public static void uploadSkyLightSection(
@@ -200,19 +198,91 @@ public final class FogLightVolume {
         SKY_SECTION_UPLOAD_BUFFER.put(data);
         SKY_SECTION_UPLOAD_BUFFER.flip();
 
-        GL11.glBindTexture(GL12.GL_TEXTURE_3D, skyLightTexture);
-        GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
-        GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
-        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
-        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0);
-
+        beginUpload(skyLightTexture);
         GL30.glTexSubImage3D(
                 GL12.GL_TEXTURE_3D, 0,
                 textureSectionX * CHUNK_SIZE, textureSectionY * 16, textureSectionZ * CHUNK_SIZE,
                 16, 16, 16,
                 GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, SKY_SECTION_UPLOAD_BUFFER
         );
+        endUpload();
+    }
 
+    public static void uploadBlockLightSectionNoBind(
+            int textureSectionX, int textureSectionY, int textureSectionZ, byte[] data
+    ) {
+        // Try to upload via PBO to avoid CPU->GPU stalls
+        if (uploadPBO != -1) {
+            GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, uploadPBO);
+            GL15.glBufferData(GL31.GL_PIXEL_UNPACK_BUFFER, BLOCK_SECTION_UPLOAD_BUFFER.capacity(), GL15.GL_STREAM_DRAW);
+            ByteBuffer mapped = GL15.glMapBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, GL15.GL_WRITE_ONLY);
+            if (mapped != null) {
+                mapped.put(data);
+                GL15.glUnmapBuffer(GL31.GL_PIXEL_UNPACK_BUFFER);
+
+                GL30.glTexSubImage3D(
+                        GL12.GL_TEXTURE_3D, 0,
+                        textureSectionX * CHUNK_SIZE, textureSectionY * 16, textureSectionZ * CHUNK_SIZE,
+                        16, 16, 16,
+                        GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, 0L
+                );
+            }
+            GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, 0);
+        } else {
+            BLOCK_SECTION_UPLOAD_BUFFER.clear();
+            BLOCK_SECTION_UPLOAD_BUFFER.put(data);
+            BLOCK_SECTION_UPLOAD_BUFFER.flip();
+            GL30.glTexSubImage3D(
+                    GL12.GL_TEXTURE_3D, 0,
+                    textureSectionX * CHUNK_SIZE, textureSectionY * 16, textureSectionZ * CHUNK_SIZE,
+                    16, 16, 16,
+                    GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, BLOCK_SECTION_UPLOAD_BUFFER
+            );
+        }
+    }
+
+    public static void uploadSkyLightSectionNoBind(
+            int textureSectionX, int textureSectionY, int textureSectionZ, byte[] data
+    ) {
+        if (uploadPBO != -1) {
+            GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, uploadPBO);
+            GL15.glBufferData(GL31.GL_PIXEL_UNPACK_BUFFER, SKY_SECTION_UPLOAD_BUFFER.capacity(), GL15.GL_STREAM_DRAW);
+            ByteBuffer mapped = GL15.glMapBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, GL15.GL_WRITE_ONLY);
+            if (mapped != null) {
+                mapped.put(data);
+                GL15.glUnmapBuffer(GL31.GL_PIXEL_UNPACK_BUFFER);
+
+                GL30.glTexSubImage3D(
+                        GL12.GL_TEXTURE_3D, 0,
+                        textureSectionX * CHUNK_SIZE, textureSectionY * 16, textureSectionZ * CHUNK_SIZE,
+                        16, 16, 16,
+                        GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, 0L
+                );
+            }
+            GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, 0);
+        } else {
+            SKY_SECTION_UPLOAD_BUFFER.clear();
+            SKY_SECTION_UPLOAD_BUFFER.put(data);
+            SKY_SECTION_UPLOAD_BUFFER.flip();
+
+            GL30.glTexSubImage3D(
+                    GL12.GL_TEXTURE_3D, 0,
+                    textureSectionX * CHUNK_SIZE, textureSectionY * 16, textureSectionZ * CHUNK_SIZE,
+                    16, 16, 16,
+                    GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, SKY_SECTION_UPLOAD_BUFFER
+            );
+        }
+    }
+
+    public static void beginUpload(int texture) {
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
+        GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
+        GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
+        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
+        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0);
+    }
+
+    public static void endUpload() {
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
     }
 
@@ -229,6 +299,7 @@ public final class FogLightVolume {
             int[] widthChunks, int[] depthChunks,
             int count
     ) {
+        // Use PBO-based clears for OpenGL 3.2 compatibility
         GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
         GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
         GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
@@ -267,5 +338,13 @@ public final class FogLightVolume {
         }
         GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, 0);
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
+    }
+
+    private static void initUploadPBO() {
+        if (uploadPBO != -1) return;
+        uploadPBO = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, uploadPBO);
+        GL15.glBufferData(GL31.GL_PIXEL_UNPACK_BUFFER, BLOCK_SECTION_UPLOAD_BUFFER.capacity(), GL15.GL_STREAM_DRAW);
+        GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, 0);
     }
 }

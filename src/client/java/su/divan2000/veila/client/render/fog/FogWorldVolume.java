@@ -6,6 +6,7 @@ import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
+// No GL43 usage: keep compatibility with OpenGL 3.2
 
 import java.nio.ByteBuffer;
 
@@ -41,6 +42,8 @@ public final class FogWorldVolume {
 
     // PBO для быстрой очистки регионов
     private static int clearPBO = -1;
+    // PBO для загрузки чанков
+    private static int uploadPBO = -1;
     private static final int MAX_CLEAR_SIZE = SIZE_X * SIZE_Y * SIZE_Z;
 
     private FogWorldVolume() {
@@ -72,6 +75,7 @@ public final class FogWorldVolume {
 
         // Инициализируем PBO ДО создания текстуры
         initClearPBO();
+        initUploadPBO();
 
         texture = GL11.glGenTextures();
 
@@ -196,6 +200,76 @@ public final class FogWorldVolume {
         uploadChunk(textureChunkX, textureChunkZ, buffer);
     }
 
+    public static void beginUpload() {
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
+        GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
+        GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
+        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
+        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0);
+    }
+
+    public static void uploadChunkFromArrayNoBind(
+            int textureChunkX,
+            int textureChunkZ,
+            byte[] data
+    ) {
+        // Use PBO to upload without stalling the driver
+        if (uploadPBO != -1) {
+            GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, uploadPBO);
+            // Orphan and allocate
+            GL15.glBufferData(GL31.GL_PIXEL_UNPACK_BUFFER, CHUNK_SIZE * SIZE_Y * CHUNK_SIZE, GL15.GL_STREAM_DRAW);
+            ByteBuffer mapped = GL15.glMapBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, GL15.GL_WRITE_ONLY);
+            if (mapped != null) {
+                mapped.put(data);
+                GL15.glUnmapBuffer(GL31.GL_PIXEL_UNPACK_BUFFER);
+
+                GL30.glTexSubImage3D(
+                        GL12.GL_TEXTURE_3D,
+                        0,
+                        textureChunkX * CHUNK_SIZE,
+                        0,
+                        textureChunkZ * CHUNK_SIZE,
+                        CHUNK_SIZE,
+                        SIZE_Y,
+                        CHUNK_SIZE,
+                        GL30.GL_RED_INTEGER,
+                        GL11.GL_UNSIGNED_BYTE,
+                        0L
+                );
+            }
+            GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, 0);
+        } else {
+            ByteBuffer buffer = chunkBuffer();
+            buffer.put(data);
+            buffer.flip();
+            GL30.glTexSubImage3D(
+                    GL12.GL_TEXTURE_3D,
+                    0,
+                    textureChunkX * CHUNK_SIZE,
+                    0,
+                    textureChunkZ * CHUNK_SIZE,
+                    CHUNK_SIZE,
+                    SIZE_Y,
+                    CHUNK_SIZE,
+                    GL30.GL_RED_INTEGER,
+                    GL11.GL_UNSIGNED_BYTE,
+                    buffer
+            );
+        }
+    }
+
+    public static void endUpload() {
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
+    }
+
+    private static void initUploadPBO() {
+        if (uploadPBO != -1) return;
+        uploadPBO = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, uploadPBO);
+        GL15.glBufferData(GL31.GL_PIXEL_UNPACK_BUFFER, CHUNK_SIZE * SIZE_Y * CHUNK_SIZE, GL15.GL_STREAM_DRAW);
+        GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, 0);
+    }
+
     public static ByteBuffer chunkBuffer() {
         CHUNK_BUFFER.clear();
         return CHUNK_BUFFER;
@@ -214,6 +288,7 @@ public final class FogWorldVolume {
             int[] widthChunks, int[] depthChunks,
             int count
     ) {
+        // Use PBO-based clears for OpenGL 3.2 compatibility
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
         GL15.glBindBuffer(GL31.GL_PIXEL_UNPACK_BUFFER, clearPBO);
 

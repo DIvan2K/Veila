@@ -103,6 +103,9 @@ public final class FogSystem {
                 ringChunkOffsetX,
                 ringChunkOffsetZ
         );
+        // Boost uploads for a few frames to catch up after a window shift
+        FogChunkStreamer.setBurst(8);
+        FogLightStreamer.setBurst(8);
     }
 
     public static int originChunkX() {

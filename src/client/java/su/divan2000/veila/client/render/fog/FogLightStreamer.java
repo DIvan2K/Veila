@@ -29,8 +29,11 @@ public final class FogLightStreamer {
     private static final int[] preparedSkyWorldZ = new int[TOTAL_SECTIONS];
 
     // Более равномерное распределение: меньше initial за раз, больше incremental
-    private static final int MAX_INITIAL_SECTIONS_PER_TICK = 32;  // Было 96
-    private static final int MAX_PENDING_SECTIONS_PER_TICK = 64;  // Новый параметр
+    private static final int MAX_INITIAL_SECTIONS_PER_TICK = 16;
+    private static final int MAX_PENDING_SECTIONS_PER_TICK = 16;
+    private static final int MAX_READY_BLOCK_SECTIONS_PER_TICK = 8;
+    private static final int MAX_READY_SKY_SECTIONS_PER_TICK = 8;
+    private static volatile int burstFrames = 0;
 
     private static volatile int currentOriginChunkX;
     private static volatile int currentOriginChunkZ;
@@ -293,7 +296,8 @@ public final class FogLightStreamer {
         // Чередование: немного initial block, немного pending block,
         //             немного initial sky, немного pending sky
         int index = 0;
-        while (processedBlock < MAX_INITIAL_SECTIONS_PER_TICK) {
+        int initialLimit = MAX_INITIAL_SECTIONS_PER_TICK + (burstFrames > 0 ? MAX_INITIAL_SECTIONS_PER_TICK : 0);
+        while (processedBlock < initialLimit) {
             index = nextSetBit(initialBlockMask, index);
             if (index < 0) break;
             if (prepareBlockLight(index)) {
@@ -304,7 +308,8 @@ public final class FogLightStreamer {
         }
 
         index = 0;
-        while (processedBlock < MAX_INITIAL_SECTIONS_PER_TICK + MAX_PENDING_SECTIONS_PER_TICK) {
+        int pendingLimit = MAX_INITIAL_SECTIONS_PER_TICK + MAX_PENDING_SECTIONS_PER_TICK + (burstFrames > 0 ? MAX_PENDING_SECTIONS_PER_TICK : 0);
+        while (processedBlock < pendingLimit) {
             index = nextSetBit(pendingBlockMask, index);
             if (index < 0) break;
             if (prepareBlockLight(index)) {
@@ -315,7 +320,8 @@ public final class FogLightStreamer {
         }
 
         index = 0;
-        while (processedSky < MAX_INITIAL_SECTIONS_PER_TICK) {
+        int initialSkyLimit = MAX_INITIAL_SECTIONS_PER_TICK + (burstFrames > 0 ? MAX_INITIAL_SECTIONS_PER_TICK : 0);
+        while (processedSky < initialSkyLimit) {
             index = nextSetBit(initialSkyMask, index);
             if (index < 0) break;
             if (prepareSkyLight(index)) {
@@ -326,7 +332,8 @@ public final class FogLightStreamer {
         }
 
         index = 0;
-        while (processedSky < MAX_INITIAL_SECTIONS_PER_TICK + MAX_PENDING_SECTIONS_PER_TICK) {
+        int pendingSkyLimit = MAX_INITIAL_SECTIONS_PER_TICK + MAX_PENDING_SECTIONS_PER_TICK + (burstFrames > 0 ? MAX_PENDING_SECTIONS_PER_TICK : 0);
+        while (processedSky < pendingSkyLimit) {
             index = nextSetBit(pendingSkyMask, index);
             if (index < 0) break;
             if (prepareSkyLight(index)) {
@@ -335,30 +342,42 @@ public final class FogLightStreamer {
             }
             index++;
         }
+        if (burstFrames > 0) burstFrames--;
     }
 
     public static void uploadReadySections() {
-        int processed = 0;
+        int processedBlock = 0;
+        int processedSky = 0;
         int index = 0;
-
-        while (processed < MAX_PENDING_SECTIONS_PER_TICK) {
+        FogLightVolume.beginUpload(FogLightVolume.getBlockLightTexture());
+        int blockLimit = MAX_READY_BLOCK_SECTIONS_PER_TICK + (burstFrames > 0 ? MAX_READY_BLOCK_SECTIONS_PER_TICK : 0);
+        while (processedBlock < blockLimit) {
             index = nextSetBit(readyBlockMask, index);
             if (index < 0) break;
             if (uploadBlockLight(index)) {
-                processed++;
+                processedBlock++;
             }
             index++;
         }
+        FogLightVolume.endUpload();
 
         index = 0;
-        while (processed < MAX_PENDING_SECTIONS_PER_TICK * 2) {
+        FogLightVolume.beginUpload(FogLightVolume.getSkyLightTexture());
+        int skyLimit = MAX_READY_SKY_SECTIONS_PER_TICK + (burstFrames > 0 ? MAX_READY_SKY_SECTIONS_PER_TICK : 0);
+        while (processedSky < skyLimit) {
             index = nextSetBit(readySkyMask, index);
             if (index < 0) break;
             if (uploadSkyLight(index)) {
-                processed++;
+                processedSky++;
             }
             index++;
         }
+        FogLightVolume.endUpload();
+        if (burstFrames > 0) burstFrames--;
+    }
+
+    public static void setBurst(int frames) {
+        burstFrames = Math.max(burstFrames, frames);
     }
 
     private static boolean prepareBlockLight(int index) {
@@ -420,7 +439,7 @@ public final class FogLightStreamer {
             return false;
         }
 
-        FogLightVolume.uploadBlockLightSection(physicalX, localSectionY, physicalZ,
+        FogLightVolume.uploadBlockLightSectionNoBind(physicalX, localSectionY, physicalZ,
                 FogLightProvider.getBlockLightData(index));
         clearBit(readyBlockMask, index);
         return true;
@@ -443,7 +462,7 @@ public final class FogLightStreamer {
             return false;
         }
 
-        FogLightVolume.uploadSkyLightSection(physicalX, localSectionY, physicalZ,
+        FogLightVolume.uploadSkyLightSectionNoBind(physicalX, localSectionY, physicalZ,
                 FogLightProvider.getSkyLightData(index));
         clearBit(readySkyMask, index);
         return true;

@@ -17,6 +17,8 @@ public final class FogChunkStreamer {
                     FogWorldVolume.CHUNK_SIZE;
 
     private static final int MAX_CHUNKS_PER_TICK = 4;
+    private static final int MAX_READY_CHUNK_UPLOADS_PER_TICK = 4;
+    private static volatile int burstFrames = 0;
 
     // Битовые маски вместо массивов статусов
     private static final AtomicLongArray pendingMask = new AtomicLongArray(TOTAL_WORDS);
@@ -143,14 +145,12 @@ public final class FogChunkStreamer {
         int dz = newOriginChunkZ - oldOriginChunkZ;
 
         if (dx == 0 && dz == 0) {
-            uploadReadyData();
             return;
         }
 
         if (Math.abs(dx) >= FogWorldVolume.CHUNKS_X ||
                 Math.abs(dz) >= FogWorldVolume.CHUNKS_Z) {
             markAllPending();
-            uploadReadyData();
             return;
         }
 
@@ -313,7 +313,9 @@ public final class FogChunkStreamer {
         int processedCount = 0;
         int index = 0;
 
-        while (processedCount < MAX_CHUNKS_PER_TICK) {
+        int limit = MAX_CHUNKS_PER_TICK + (burstFrames > 0 ? MAX_CHUNKS_PER_TICK : 0);
+
+        while (processedCount < limit) {
             index = nextSetBit(pendingMask, index);
             if (index < 0) break;
 
@@ -332,6 +334,7 @@ public final class FogChunkStreamer {
             }
             index++;
         }
+        if (burstFrames > 0) burstFrames--;
     }
 
     public static void uploadReadyData() {
@@ -340,8 +343,13 @@ public final class FogChunkStreamer {
         int ringOffsetX = currentRingChunkOffsetX;
         int ringOffsetZ = currentRingChunkOffsetZ;
 
+        int processed = 0;
         int index = 0;
-        while (true) {
+
+        int limit = MAX_READY_CHUNK_UPLOADS_PER_TICK + (burstFrames > 0 ? MAX_READY_CHUNK_UPLOADS_PER_TICK : 0);
+
+        FogWorldVolume.beginUpload();
+        while (processed < limit) {
             index = nextSetBit(readyMask, index);
             if (index < 0) break;
 
@@ -354,8 +362,9 @@ public final class FogChunkStreamer {
             if (preparedWorldChunkX[index] == currentWorldX &&
                     preparedWorldChunkZ[index] == currentWorldZ) {
 
-                FogWorldVolume.uploadChunkFromArray(physicalX, physicalZ, preparedData[index]);
+                FogWorldVolume.uploadChunkFromArrayNoBind(physicalX, physicalZ, preparedData[index]);
                 clearBit(readyMask, index);
+                processed++;
             } else {
                 // Координаты изменились — помечаем как pending заново
                 clearBit(readyMask, index);
@@ -363,5 +372,11 @@ public final class FogChunkStreamer {
             }
             index++;
         }
+        FogWorldVolume.endUpload();
+        if (burstFrames > 0) burstFrames--;
+    }
+
+    public static void setBurst(int frames) {
+        burstFrames = Math.max(burstFrames, frames);
     }
 }
