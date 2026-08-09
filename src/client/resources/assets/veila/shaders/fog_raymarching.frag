@@ -2,6 +2,7 @@
 
 uniform sampler2D DepthSampler;
 uniform sampler3D FogVolume;
+uniform sampler3D PrevFogVolume;
 uniform sampler3D SkyLightVolume;
 uniform sampler3D BlockLightVolume;
 
@@ -11,6 +12,7 @@ uniform mat4 InverseView;
 uniform vec3 FogColor;
 uniform vec3 CameraPosition;
 
+uniform float FogInterpolation;
 uniform float SkyBrightness;
 
 uniform ivec2 FogOrigin;
@@ -97,7 +99,9 @@ float density(vec3 worldPos)
 {
     vec3 uv = worldToUV(worldPos);
     if (uv.x < 0.0) return 0.0;
-    return texture(FogVolume, uv).r;
+    float currentDensity = texture(FogVolume, uv).r;
+    float prevDensity = texture(PrevFogVolume, uv).r;
+    return mix(prevDensity, currentDensity, FogInterpolation);
 }
 
 vec2 light(vec3 worldPos)

@@ -7,8 +7,9 @@ public final class FogSimulationManager {
 
     private static boolean initialized = false;
     private static long lastSimulationTime = 0;
+    private static long lastSwapTimeNs = 0;
 
-    // Симулируем каждые 100 мс (10 раз в секунду)
+    // Симулируем каждые 300 мс (~3.3 раз в секунду)
     private static final long SIMULATION_INTERVAL_NS = 300_000_000L;
     private static final long TARGET_STEP_DURATION_NS = 300_000_000L;
     private static final long FRAME_TIME_WINDOW_NS = 100_000_000L;
@@ -119,6 +120,7 @@ public final class FogSimulationManager {
             long stepDuration = System.nanoTime() - simulationStartedAtNs;
             recordCompletedStep(stepDuration);
             FogDensityTextures.swap();
+            lastSwapTimeNs = System.nanoTime();
             simulationActive = false;
         }
     }
@@ -229,6 +231,25 @@ public final class FogSimulationManager {
 
     public static int getCurrentDensityTexture() {
         return FogDensityTextures.getReadTexture();
+    }
+
+    public static int getPreviousDensityTexture() {
+        return FogDensityTextures.getPreviousTexture();
+    }
+
+    public static float getFogInterpolationAlpha() {
+        if (!FogDensityTextures.hasPreviousState()) {
+            return 1.0f;
+        }
+
+        long currentTime = System.nanoTime();
+        long elapsed = currentTime - lastSwapTimeNs;
+        if (elapsed <= 0) {
+            return 0.0f;
+        }
+
+        float alpha = (float) elapsed / (float) SIMULATION_INTERVAL_NS;
+        return Math.min(alpha, 1.0f);
     }
 
     public static void setGlobalEmissionMultiplier(float value) {

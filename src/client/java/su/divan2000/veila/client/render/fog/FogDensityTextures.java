@@ -14,7 +14,11 @@ public final class FogDensityTextures {
 
     private static int textureA = -1;
     private static int textureB = -1;
-    private static int readIndex = 0;
+    private static int textureC = -1;
+    private static int currentIndex = 0;
+    private static int previousIndex = 0;
+    private static int writeIndex = 1;
+    private static boolean hasPreviousState = false;
 
     // PBO для быстрой очистки регионов (half float нули)
     private static int clearPBO = -1;
@@ -54,6 +58,11 @@ public final class FogDensityTextures {
 
         textureA = createDensityTexture();
         textureB = createDensityTexture();
+        textureC = createDensityTexture();
+        currentIndex = 0;
+        previousIndex = 0;
+        writeIndex = 1;
+        hasPreviousState = false;
     }
 
     private static int createDensityTexture() {
@@ -87,15 +96,45 @@ public final class FogDensityTextures {
     }
 
     public static void swap() {
-        readIndex = 1 - readIndex;
+        previousIndex = currentIndex;
+        currentIndex = writeIndex;
+
+        // Выбираем свободный буфер для следующей записи
+        writeIndex = 0;
+        while (writeIndex == currentIndex || writeIndex == previousIndex) {
+            writeIndex++;
+        }
+
+        hasPreviousState = true;
     }
 
     public static int getReadTexture() {
-        return readIndex == 0 ? textureA : textureB;
+        return indexToTexture(currentIndex);
+    }
+
+    public static int getPreviousTexture() {
+        return indexToTexture(previousIndex);
     }
 
     public static int getWriteTexture() {
-        return readIndex == 0 ? textureB : textureA;
+        return indexToTexture(writeIndex);
+    }
+
+    public static boolean hasPreviousState() {
+        return hasPreviousState;
+    }
+
+    private static int indexToTexture(int index) {
+        switch (index) {
+            case 0:
+                return textureA;
+            case 1:
+                return textureB;
+            case 2:
+                return textureC;
+            default:
+                throw new IllegalStateException("Unexpected fog density texture index: " + index);
+        }
     }
 
     /**
@@ -108,6 +147,7 @@ public final class FogDensityTextures {
     ) {
         clearRegionsInTexture(textureA, physX, physZ, widthChunks, depthChunks, count);
         clearRegionsInTexture(textureB, physX, physZ, widthChunks, depthChunks, count);
+        clearRegionsInTexture(textureC, physX, physZ, widthChunks, depthChunks, count);
     }
 
     private static void clearRegionsInTexture(

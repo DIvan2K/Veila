@@ -48,6 +48,8 @@ public class PostProcessingManager {
     private static int rm_inverseProjectionLocation;
     private static int rm_depthSamplerLocation;
     private static int rm_fogVolumeLocation;
+    private static int rm_prevFogVolumeLocation;
+    private static int rm_fogInterpolationLocation;
     private static int rm_skyLightVolumeLocation;
     private static int rm_blockLightVolumeLocation;
     private static int rm_fogOriginLocation;
@@ -106,6 +108,8 @@ public class PostProcessingManager {
         rm_inverseProjectionLocation = raymarchProgram.uniform("InverseProjection");
         rm_depthSamplerLocation = raymarchProgram.uniform("DepthSampler");
         rm_fogVolumeLocation = raymarchProgram.uniform("FogVolume");
+        rm_prevFogVolumeLocation = raymarchProgram.uniform("PrevFogVolume");
+        rm_fogInterpolationLocation = raymarchProgram.uniform("FogInterpolation");
         rm_skyLightVolumeLocation = raymarchProgram.uniform("SkyLightVolume");
         rm_blockLightVolumeLocation = raymarchProgram.uniform("BlockLightVolume");
         rm_fogOriginLocation = raymarchProgram.uniform("FogOrigin");
@@ -280,14 +284,18 @@ public class PostProcessingManager {
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, FogSimulationManager.getCurrentDensityTexture());
         GL20.glUniform1i(rm_fogVolumeLocation, 1);
 
-        // Light Volume
         GL13.glActiveTexture(GL13.GL_TEXTURE2);
-        GL11.glBindTexture(GL12.GL_TEXTURE_3D, FogLightVolume.getSkyLightTexture());
-        GL20.glUniform1i(rm_skyLightVolumeLocation, 2);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, FogSimulationManager.getPreviousDensityTexture());
+        GL20.glUniform1i(rm_prevFogVolumeLocation, 2);
 
+        // Light Volume
         GL13.glActiveTexture(GL13.GL_TEXTURE3);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, FogLightVolume.getSkyLightTexture());
+        GL20.glUniform1i(rm_skyLightVolumeLocation, 3);
+
+        GL13.glActiveTexture(GL13.GL_TEXTURE4);
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, FogLightVolume.getBlockLightTexture());
-        GL20.glUniform1i(rm_blockLightVolumeLocation, 3);
+        GL20.glUniform1i(rm_blockLightVolumeLocation, 4);
 
         GL20.glUniform2i(rm_fogOriginLocation,
                 FogSystem.originChunkX() * FogWorldVolume.CHUNK_SIZE,
@@ -314,6 +322,7 @@ public class PostProcessingManager {
 
         // Цвет тумана
         GL20.glUniform3f(rm_fogColorLocation, fogR, fogG, fogB);
+        GL20.glUniform1f(rm_fogInterpolationLocation, FogSimulationManager.getFogInterpolationAlpha());
 
         // Яркость неба
         GL20.glUniform1f(rm_skyBrightnessLocation, client.world.getSkyBrightness(tickDelta));
