@@ -85,7 +85,7 @@ public final class FogEnvironmentContext {
         smoothRain = lerp(smoothRain, rainFactor, lerpSpeed * 2.0f);
 
         fogDayRandom = rawFogDayRandom;
-        heightFadeMax = rawHeightFadeMax;  // Не сглаживаем, постоянен в течение дня
+        heightFadeMax = rawHeightFadeMax + rain*100;  // Не сглаживаем, постоянен в течение дня
 
         emissionMultiplier = smoothEmission;
         targetDensityMultiplier = smoothTargetDensity;

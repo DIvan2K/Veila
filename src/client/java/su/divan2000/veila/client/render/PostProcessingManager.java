@@ -34,7 +34,7 @@ public class PostProcessingManager {
     private static int scaledTexture;
     private static int scaledWidth;
     private static int scaledHeight;
-    private static final float scale = 0.5f;
+    private static final float scale = 0.333f;
 
     private static final Matrix4f projection = new Matrix4f();
     private static final Matrix4f inverseProjection = new Matrix4f();

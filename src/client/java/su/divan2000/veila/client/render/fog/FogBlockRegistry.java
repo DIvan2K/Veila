@@ -102,6 +102,7 @@ public final class FogBlockRegistry {
         // Waterlogged уже обработан в getPackedProperties
         if (!state.getFluidState().isEmpty()) return true; // лава и другие жидкости
         if (state.isIn(BlockTags.LEAVES)) return false;
+        if (state.getBlock() == Blocks.MANGROVE_ROOTS) return  false;
         return state.blocksMovement();
     }
 }
