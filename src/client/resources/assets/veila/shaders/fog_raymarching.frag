@@ -43,8 +43,6 @@ const float SCATTERING_COEFF = 1.0;
 const float AMBIENT_INTENSITY = 0.10;
 const float MIN_TRANSMITTANCE = 0.01;
 
-const float AMBIENT_FOG = 0.0025;
-
 //------------------------------------------------------------
 
 vec3 reconstructViewPosition(vec2 uv)
@@ -99,7 +97,7 @@ float density(vec3 worldPos)
 {
     vec3 uv = worldToUV(worldPos);
     if (uv.x < 0.0) return 0.0;
-    return max(texture(FogVolume, uv).r, AMBIENT_FOG*texture(SkyLightVolume, uv).r);
+    return texture(FogVolume, uv).r;
 }
 
 vec2 light(vec3 worldPos)

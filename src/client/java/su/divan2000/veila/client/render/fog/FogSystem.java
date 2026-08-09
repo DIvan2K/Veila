@@ -15,7 +15,7 @@ public final class FogSystem {
     private FogSystem() {
     }
 
-    public static void beginRender() {
+    public static void beginRender(float tickDelta) {
 
         if (!initialized) {
             initialize();
@@ -32,6 +32,11 @@ public final class FogSystem {
         // Освещение: загружаем готовые секции + инкрементальные обновления (render thread)
         FogLightStreamer.uploadReadySections();
 
+        // Биомы
+        FogBiomeStreamer.uploadReadyData();
+
+        FogEnvironmentContext.update(tickDelta);
+
         FogSimulationManager.update();
     }
 
@@ -41,6 +46,9 @@ public final class FogSystem {
 
         // Освещение: читаем данные секций (client thread, без OpenGL)
         FogLightStreamer.prepareAllSections();
+
+        // Читаем биомы в client thread
+        FogBiomeStreamer.processPending();
     }
 
     private static void initialize() {
@@ -48,6 +56,8 @@ public final class FogSystem {
         FogLightVolume.init();
         FogLightStreamer.init();
         FogSimulationManager.init();
+        FogBiomeTexture.init();
+        FogEnvironmentContext.init();
         initialized = true;
     }
 
@@ -103,9 +113,18 @@ public final class FogSystem {
                 ringChunkOffsetX,
                 ringChunkOffsetZ
         );
+
+        // Вызов FogBiomeStreamer.update после FogLightStreamer.update
+        FogBiomeStreamer.update(
+                oldOriginChunkX, oldOriginChunkZ,
+                originChunkX, originChunkZ,
+                ringChunkOffsetX, ringChunkOffsetZ
+        );
+
         // Boost uploads for a few frames to catch up after a window shift
         FogChunkStreamer.setBurst(8);
         FogLightStreamer.setBurst(8);
+        FogBiomeStreamer.setBurst(8);
     }
 
     public static int originChunkX() {

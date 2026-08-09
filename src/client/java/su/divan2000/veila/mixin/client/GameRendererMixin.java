@@ -63,7 +63,7 @@ public class GameRendererMixin {
     ) {
         net.minecraft.client.MinecraftClient client = net.minecraft.client.MinecraftClient.getInstance();
         if (client.world != null && client.player != null) {
-            FogSystem.beginRender();
+            FogSystem.beginRender(tickDelta);
         }
     }
 }

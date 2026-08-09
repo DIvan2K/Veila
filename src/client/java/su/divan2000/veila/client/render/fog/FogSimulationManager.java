@@ -200,7 +200,7 @@ public final class FogSimulationManager {
         }
 
         if (lastStatsPrintTime == 0 || timestamp - lastStatsPrintTime >= STAT_WINDOW_NS) {
-            printStepStats();
+            //printStepStats();
             lastStatsPrintTime = timestamp;
         }
     }

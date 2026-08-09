@@ -2,3 +2,8 @@ accessWidener	v2	named
 accessible	method	net/minecraft/world/chunk/PalettedContainer	get	(I)Ljava/lang/Object;
 accessible	field	net/minecraft/world/chunk/light/LightingProvider	blockLightProvider	Lnet/minecraft/world/chunk/light/ChunkLightProvider;
 accessible	field	net/minecraft/world/chunk/light/LightingProvider	skyLightProvider	Lnet/minecraft/world/chunk/light/ChunkLightProvider;
+accessible	field	net/minecraft/world/biome/Biome	weather	Lnet/minecraft/world/biome/Biome$Weather;
+accessible	class	net/minecraft/world/biome/Biome$Weather
+accessible	method	net/minecraft/world/biome/Biome$Weather	downfall	()F
+accessible	method	net/minecraft/world/biome/Biome$Weather	temperature	()F
+accessible	method	net/minecraft/world/biome/Biome$Weather	hasPrecipitation	()Z
