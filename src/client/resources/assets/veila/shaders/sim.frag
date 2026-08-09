@@ -2,6 +2,7 @@
 
 uniform usampler3D WorldInfoSampler;
 uniform sampler3D FogReadSampler;
+uniform sampler3D SkyLightSampler;
 uniform sampler2D BiomeParamsSampler;
 
 uniform float GlobalEmissionMultiplier;
@@ -17,11 +18,18 @@ uniform float CurrentZ;
 
 uniform float EmissionMultiplier;
 uniform float TargetDensityMultiplier;
-uniform float FogDayRandom;        // НОВЫЙ: случайное значение [0, 1]
+uniform float FogDayRandom;
 uniform float RainMultiplier;
+uniform float HeightFadeMax;
 
 in vec2 texCoord;
 out vec4 FragColor;
+
+const float HEIGHT_FADE_MIN = 75.0;
+const float MIN_Y = -64.0;
+const float SIZE_Y = 384.0;
+
+const float UNDERGROUND_TARGET_DENSITY = 0.008;  // Подземная дымка (слабее поверхностной)
 
 float getEmission(uint magnitude, bool isAbsorber) {
     if (isAbsorber || magnitude == 0u) return 0.0;
@@ -60,8 +68,17 @@ void main() {
     // Для джунглей (timeSensitivity = 0.3): дымка почти всегда
     float timeFactor = mix(1.0, TargetDensityMultiplier, biomeTimeSensitivity);
 
-    // 3. Итоговая плотность
-    float finalTargetDensity = biomeTargetDensityBase * hasFogToday * timeFactor;
+    // 3. Дымка плавно затухает к высоте 80-100
+    float worldY = uv.y * SIZE_Y + MIN_Y;
+    float heightFade = 1.0 - clamp((worldY - HEIGHT_FADE_MIN) / (HeightFadeMax - HEIGHT_FADE_MIN), 0.0, 1.0);
+
+    // 4. Под землёй дымка другая
+    float skyLight = texture(SkyLightSampler, uv).r;
+    float skyLightSmooth = smoothstep(0.2, 0.8, skyLight);
+
+    // 4. Итоговая плотность
+    float surfaceTargetDensity = biomeTargetDensityBase * hasFogToday * timeFactor * heightFade;
+    float finalTargetDensity = mix(UNDERGROUND_TARGET_DENSITY, surfaceTargetDensity, skyLightSmooth);
 
     // Читаем воксель мира
     uint packedSelf = texture(WorldInfoSampler, uv).r;

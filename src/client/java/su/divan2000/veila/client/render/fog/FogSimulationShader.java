@@ -37,6 +37,8 @@ public final class FogSimulationShader {
     private static int biomeParamsSamplerLocation;
     private static int fogDayRandomLocation;
     private static int rainMultiplierLocation;
+    private static int heightFadeMaxLocation;
+    private static int skyLightSamplerLocation;
 
     private FogSimulationShader() {
     }
@@ -74,6 +76,8 @@ public final class FogSimulationShader {
         targetDensityMultiplierLocation = program.uniform("TargetDensityMultiplier");
         fogDayRandomLocation = program.uniform("FogDayRandom");
         rainMultiplierLocation = program.uniform("RainMultiplier");
+        heightFadeMaxLocation = program.uniform("HeightFadeMax");
+        skyLightSamplerLocation = program.uniform("SkyLightSampler");
 
         fbo = GL30.glGenFramebuffers();
 
@@ -139,7 +143,7 @@ public final class FogSimulationShader {
         // Активный текстурный юнит
         int previousActiveTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
 
-        // Привязки текстур для юнитов 0 и 1 (2D и 3D)
+        // Привязки текстур для юнитов (2D и 3D)
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         int previousTex0_2D = GL11.glGetInteger(GL_TEXTURE_BINDING_2D);
         int previousTex0_3D = GL11.glGetInteger(GL_TEXTURE_BINDING_3D);
@@ -151,6 +155,10 @@ public final class FogSimulationShader {
         GL13.glActiveTexture(GL13.GL_TEXTURE2);
         int previousTex2_2D = GL11.glGetInteger(GL_TEXTURE_BINDING_2D);
         int previousTex2_3D = GL11.glGetInteger(GL_TEXTURE_BINDING_3D);
+
+        GL13.glActiveTexture(GL13.GL_TEXTURE3);
+        int previousTex3_2D = GL11.glGetInteger(GL_TEXTURE_BINDING_2D);
+        int previousTex3_3D = GL11.glGetInteger(GL_TEXTURE_BINDING_3D);
 
         // Blend state (на всякий случай)
         boolean previousBlend = GL11.glIsEnabled(GL11.GL_BLEND);
@@ -197,6 +205,10 @@ public final class FogSimulationShader {
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, FogBiomeTexture.getTexture());
         GL20.glUniform1i(biomeParamsSamplerLocation, 2);
 
+        GL13.glActiveTexture(GL13.GL_TEXTURE3);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, FogLightVolume.getSkyLightTexture());
+        GL20.glUniform1i(skyLightSamplerLocation, 3);
+
         // Устанавливаем параметры
         GL20.glUniform1f(globalEmissionMultiplierLocation, globalEmissionMultiplier);
         GL20.glUniform1f(globalAbsorptionMultiplierLocation, globalAbsorptionMultiplier);
@@ -209,6 +221,7 @@ public final class FogSimulationShader {
         GL20.glUniform1f(targetDensityMultiplierLocation, FogEnvironmentContext.getTargetDensityMultiplier());
         GL20.glUniform1f(fogDayRandomLocation, FogEnvironmentContext.getFogDayRandom());
         GL20.glUniform1f(rainMultiplierLocation, FogEnvironmentContext.getRainMultiplier());
+        GL20.glUniform1f(heightFadeMaxLocation, FogEnvironmentContext.getHeightFadeMax());
 
         GL20.glUniform3f(voxelSizeLocation,
                 1.0f / FogWorldVolume.SIZE_X,
@@ -267,6 +280,10 @@ public final class FogSimulationShader {
         GL13.glActiveTexture(GL13.GL_TEXTURE2);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousTex2_2D);
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, previousTex2_3D);
+
+        GL13.glActiveTexture(GL13.GL_TEXTURE3);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousTex3_2D);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, previousTex3_3D);
 
         // Восстанавливаем активный текстурный юнит
         GL13.glActiveTexture(previousActiveTexture);

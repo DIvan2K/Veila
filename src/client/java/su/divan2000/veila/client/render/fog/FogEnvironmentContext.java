@@ -8,8 +8,9 @@ public final class FogEnvironmentContext {
 
     private static float emissionMultiplier = 1.0f;
     private static float targetDensityMultiplier = 0.0f;
-    private static float fogDayRandom = 0.5f;  // НОВЫЙ uniform
+    private static float fogDayRandom = 0.5f;
     private static float rainMultiplier = 0.0f;
+    private static float heightFadeMax = 90.0f;  // НОВОЕ
 
     private static float smoothEmission = 1.0f;
     private static float smoothTargetDensity = 0.0f;
@@ -43,7 +44,7 @@ public final class FogEnvironmentContext {
         double noiseValue = dayNoise.sample(totalDays * 0.05, 0);
         float dayOffset = (float)(noiseValue * 1000);
 
-        float p1 = 16000 + dayOffset;
+        float p1 = 16000 - dayOffset;
         float p2 = 20000;
         float p3 = 23000;
         float p4 = 3000 + dayOffset;
@@ -65,23 +66,26 @@ public final class FogEnvironmentContext {
         float t4 = 6000;   // полдень
 
         float baseTargetDensity = trapezoid(timeOfDay, t1, t2, t3, t4);
-
-        // В дождь дымка всегда
         float rainFactor = rain + thunder * 0.5f;
         float rawTargetDensity = Math.max(baseTargetDensity, rainFactor);
 
         // === 3. Случайное значение для "туманного дня" ===
-        // Это ОТДЕЛЬНЫЙ uniform, НЕ умноженный на трапецию
         double dayNoiseValue = dayNoise.sample(totalDays * 0.1, 100);
-        float rawFogDayRandom = (float)(0.5 + dayNoiseValue * 0.5); // 0..1
+        float rawFogDayRandom = (float)(0.5 + dayNoiseValue * 0.5);
 
-        // === 4. Сглаживание ===
+        // === 4. HeightFadeMax (90 ± 10 от дневного шума) ===
+        double heightNoise = dayNoise.sample(totalDays * 0.1, 200);
+        float rawHeightFadeMax = 90.0f + (float)(heightNoise * 10.0);
+        rawHeightFadeMax = Math.max(80.0f, Math.min(100.0f, rawHeightFadeMax));
+
+        // === 5. Сглаживание ===
         float lerpSpeed = 0.08f;
         smoothEmission = lerp(smoothEmission, rawEmission, lerpSpeed);
         smoothTargetDensity = lerp(smoothTargetDensity, rawTargetDensity, lerpSpeed * 2.0f);
         smoothRain = lerp(smoothRain, rainFactor, lerpSpeed * 2.0f);
-        // FogDayRandom НЕ сглаживаем — он постоянен в течение дня
+
         fogDayRandom = rawFogDayRandom;
+        heightFadeMax = rawHeightFadeMax;  // Не сглаживаем, постоянен в течение дня
 
         emissionMultiplier = smoothEmission;
         targetDensityMultiplier = smoothTargetDensity;
@@ -113,4 +117,5 @@ public final class FogEnvironmentContext {
     public static float getTargetDensityMultiplier() { return targetDensityMultiplier; }
     public static float getFogDayRandom() { return fogDayRandom; }
     public static float getRainMultiplier() { return rainMultiplier; }
+    public static float getHeightFadeMax() { return heightFadeMax; }
 }
