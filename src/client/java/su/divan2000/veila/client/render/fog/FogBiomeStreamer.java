@@ -3,7 +3,6 @@ package su.divan2000.veila.client.render.fog;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.registry.entry.RegistryEntry;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.world.Heightmap;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.world.chunk.WorldChunk;
 
@@ -15,8 +14,9 @@ public final class FogBiomeStreamer {
             FogWorldVolume.CHUNKS_X * FogWorldVolume.CHUNKS_Z;
     private static final int TOTAL_WORDS = (TOTAL_CHUNKS + 63) / 64;
 
+    // ИЗМЕНЕНО: 4×4 пикселя на чанк × 4 канала = 64 float
     private static final int CHUNK_DATA_FLOATS =
-            FogWorldVolume.CHUNK_SIZE * FogWorldVolume.CHUNK_SIZE * 4;
+            FogBiomeTexture.CHUNK_DATA_FLOATS;
 
     private static final int MAX_CHUNKS_PER_TICK = 8;
     private static volatile int burstFrames = 0;
@@ -171,6 +171,7 @@ public final class FogBiomeStreamer {
         }
     }
 
+    // ИЗМЕНЕНО: усреднение параметров биомов
     private static boolean fillBiomesIntoArray(int chunkX, int chunkZ, float[] array) {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.world == null) return false;
@@ -179,23 +180,44 @@ public final class FogBiomeStreamer {
                 .getWorldChunk(chunkX, chunkZ, false);
         if (chunk == null) return false;
 
-        int topY = client.world.getTopY()-1;
-
+        int topY = client.world.getTopY() - 1;
         int baseWorldX = chunkX << 4;
         int baseWorldZ = chunkZ << 4;
 
         int idx = 0;
-        for (int z = 0; z < FogWorldVolume.CHUNK_SIZE; z++) {
-            int worldZ = baseWorldZ + z;
-            for (int x = 0; x < FogWorldVolume.CHUNK_SIZE; x++) {
-                int worldX = baseWorldX + x;
+        // 4×4 пикселя на чанк (каждый покрывает 4×4 блока)
+        for (int pz = 0; pz < FogBiomeTexture.PIXELS_PER_CHUNK; pz++) {
+            for (int px = 0; px < FogBiomeTexture.PIXELS_PER_CHUNK; px++) {
+                // Суммируем параметры всех 16 блоков в этом пикселе
+                float sumEmission = 0;
+                float sumTargetDensity = 0;
+                float sumHumidity = 0;
+                float sumTimeSensitivity = 0;
 
-                int surfaceY = chunk.getHeightmap(Heightmap.Type.WORLD_SURFACE).get(x, z);
-                BlockPos samplePos = new BlockPos(worldX, topY, worldZ);
-                RegistryEntry<Biome> biomeEntry = client.world.getBiome(samplePos);
+                for (int dz = 0; dz < FogBiomeTexture.PIXELS_PER_CHUNK; dz++) {
+                    for (int dx = 0; dx < FogBiomeTexture.PIXELS_PER_CHUNK; dx++) {
+                        int localX = px * FogBiomeTexture.PIXELS_PER_CHUNK + dx;
+                        int localZ = pz * FogBiomeTexture.PIXELS_PER_CHUNK + dz;
+                        int worldX = baseWorldX + localX;
+                        int worldZ = baseWorldZ + localZ;
 
-                FogBiomeParams params = FogBiomeParams.forBiome(biomeEntry);
-                params.pack(array, idx);
+                        BlockPos samplePos = new BlockPos(worldX, topY, worldZ);
+                        RegistryEntry<Biome> biomeEntry = client.world.getBiome(samplePos);
+                        FogBiomeParams params = FogBiomeParams.forBiome(biomeEntry);
+
+                        sumEmission += params.emissionMultiplier;
+                        sumTargetDensity += params.targetDensityBase;
+                        sumHumidity += params.humidity;
+                        sumTimeSensitivity += params.timeSensitivity;
+                    }
+                }
+
+                // Усредняем
+                float invCount = 1.0f / (FogBiomeTexture.PIXELS_PER_CHUNK * FogBiomeTexture.PIXELS_PER_CHUNK);
+                array[idx    ] = sumEmission * invCount;
+                array[idx + 1] = sumTargetDensity * invCount;
+                array[idx + 2] = sumHumidity * invCount;
+                array[idx + 3] = sumTimeSensitivity * invCount;
                 idx += 4;
             }
         }
