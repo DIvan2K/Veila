@@ -39,6 +39,7 @@ public final class FogEnvironmentContext {
 
         long timeOfDay = world.getTimeOfDay() % 24000L;
         long totalDays = world.getTimeOfDay() / 24000L;
+        float timeOfDayNorm = timeOfDay/24000.0F;
 
         // === 1. Трапеция для EMISSION ===
         double noiseValue = dayNoise.sample(totalDays * 0.05, 0);
@@ -73,10 +74,10 @@ public final class FogEnvironmentContext {
         double dayNoiseValue = dayNoise.sample(totalDays * 0.1, 100);
         float rawFogDayRandom = (float)(0.5 + dayNoiseValue * 0.5);
 
-        // === 4. HeightFadeMax (90 ± 10 от дневного шума) ===
-        double heightNoise = dayNoise.sample(totalDays * 0.1, 200);
-        float rawHeightFadeMax = 90.0f + (float)(heightNoise * 10.0);
-        rawHeightFadeMax = Math.max(80.0f, Math.min(100.0f, rawHeightFadeMax));
+        // === 4. HeightFadeMax (110 +15/-20 от дневного шума) ===
+        double heightNoise = dayNoise.sample(totalDays * 0.5, 200)+dayNoise.sample(timeOfDayNorm*2, totalDays)*0.25;
+        float rawHeightFadeMax = 110.0f + (float)(heightNoise * 15.0);
+        rawHeightFadeMax = Math.max(90.0f, Math.min(125.0f, rawHeightFadeMax));
 
         // === 5. Сглаживание ===
         float lerpSpeed = 0.08f;

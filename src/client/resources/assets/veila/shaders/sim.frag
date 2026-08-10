@@ -30,6 +30,7 @@ const float MIN_Y = -64.0;
 const float SIZE_Y = 384.0;
 
 const float UNDERGROUND_TARGET_DENSITY = 0.008;  // Подземная дымка (слабее поверхностной)
+const float UNDERGROUND_EMISSION = 1.0;
 
 float getEmission(uint magnitude, bool isAbsorber) {
     if (isAbsorber || magnitude == 0u) return 0.0;
@@ -51,8 +52,15 @@ void main() {
     float biomeHumidity = biomeParams.b;
     float biomeTimeSensitivity = biomeParams.a;
 
+    // Под землёй и в закрытых местах туман ведёт себя иначе
+    float skyLight = texture(SkyLightSampler, uv).r;
+    float skyLightSmooth = smoothstep(0.2, 0.8, skyLight);
+
     // === Emission ===
-    float finalEmission = biomeEmission * EmissionMultiplier * GlobalEmissionMultiplier;
+    float emissionTimeFactor = mix(1.0, EmissionMultiplier, biomeTimeSensitivity);
+
+    float surfaceEmission = biomeEmission * emissionTimeFactor;
+    float finalEmission = mix(UNDERGROUND_EMISSION, surfaceEmission, skyLightSmooth) * GlobalEmissionMultiplier;
 
     // === Target Density ===
     // 1. Определяем, туманный ли сегодня день
@@ -71,10 +79,6 @@ void main() {
     // 3. Дымка плавно затухает к высоте 80-100
     float worldY = uv.y * SIZE_Y + MIN_Y;
     float heightFade = 1.0 - clamp((worldY - HEIGHT_FADE_MIN) / (HeightFadeMax - HEIGHT_FADE_MIN), 0.0, 1.0);
-
-    // 4. Под землёй дымка другая
-    float skyLight = texture(SkyLightSampler, uv).r;
-    float skyLightSmooth = smoothstep(0.2, 0.8, skyLight);
 
     // 4. Итоговая плотность
     float surfaceTargetDensity = biomeTargetDensityBase * hasFogToday * timeFactor * heightFade;
