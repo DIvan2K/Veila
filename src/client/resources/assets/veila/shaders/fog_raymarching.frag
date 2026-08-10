@@ -72,25 +72,21 @@ vec3 reconstructWorldPosition(vec2 uv)
 
 vec3 worldToUV(vec3 worldPos)
 {
-    float localX = worldPos.x - float(FogOrigin.x);
-    float localZ = worldPos.z - float(FogOrigin.y);
-
     if (
-    localX < 0.0 || localX >= FOG_SIZE_X ||
-    localZ < 0.0 || localZ >= FOG_SIZE_Z ||
-    worldPos.y < WORLD_BOTTOM ||
-    worldPos.y >= WORLD_BOTTOM + WORLD_HEIGHT
+    worldPos.x < 0.0 || worldPos.x >= FOG_SIZE_X ||
+    worldPos.z < 0.0 || worldPos.z >= FOG_SIZE_Z ||
+    worldPos.y < 0.0 || worldPos.y >= WORLD_HEIGHT
     ){
         return vec3(-1.0);
     }
 
-    float physicalX = localX + float(RingBlockOffset.x);
-    float physicalZ = localZ + float(RingBlockOffset.y);
+    float physicalX = mod(worldPos.x + float(RingBlockOffset.x), FOG_SIZE_X);
+    float physicalZ = mod(worldPos.z + float(RingBlockOffset.y), FOG_SIZE_Z);
 
     vec3 uv;
     uv.x = physicalX / FOG_SIZE_X;
     uv.z = physicalZ / FOG_SIZE_Z;
-    uv.y = (worldPos.y - WORLD_BOTTOM) / WORLD_HEIGHT;
+    uv.y = worldPos.y / WORLD_HEIGHT;
 
     return uv;
 }

@@ -315,7 +315,10 @@ public class PostProcessingManager {
         // Камера
         Camera camera = client.gameRenderer.getCamera();
         Vec3d pos = camera.getPos();
-        GL20.glUniform3f(rm_cameraPositionLocation, (float) pos.x, (float) pos.y, (float) pos.z);
+        float localCameraX = (float) (pos.x - FogSystem.originChunkX() * FogWorldVolume.CHUNK_SIZE);
+        float localCameraY = (float) (pos.y - FogWorldVolume.MIN_Y);
+        float localCameraZ = (float) (pos.z - FogSystem.originChunkZ() * FogWorldVolume.CHUNK_SIZE);
+        GL20.glUniform3f(rm_cameraPositionLocation, localCameraX, localCameraY, localCameraZ);
 
         // Размер экрана (scaled)
         GL20.glUniform2f(rm_screenSizeLocation, scaledWidth, scaledHeight);
