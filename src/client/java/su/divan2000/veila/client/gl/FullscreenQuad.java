@@ -39,6 +39,7 @@ public final class FullscreenQuad {
         vbo = GL15.glGenBuffers();
 
         int previous = glGetInteger(GL_VERTEX_ARRAY_BINDING);
+        int previousArrayBuffer = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
 
         GL30.glBindVertexArray(vao);
 
@@ -56,6 +57,7 @@ public final class FullscreenQuad {
         );
 
         GL30.glBindVertexArray(previous);
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, previousArrayBuffer);
     }
 
     public static void draw() {
