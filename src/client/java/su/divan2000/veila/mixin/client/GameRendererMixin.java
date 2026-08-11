@@ -8,7 +8,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import su.divan2000.veila.client.render.PostProcessingManager;
-import su.divan2000.veila.client.render.fog.FogSystem;
+import su.divan2000.veila.client.simulation.FogSystem;
 
 @Mixin(GameRenderer.class)
 public class GameRendererMixin {

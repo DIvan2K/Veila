@@ -7,7 +7,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import su.divan2000.veila.client.render.fog.FogChunkStreamer;
+import su.divan2000.veila.client.simulation.FogChunkStreamer;
 
 @Mixin(WorldChunk.class)
 public class WorldChunkMixin {

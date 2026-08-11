@@ -1,4 +1,4 @@
-package su.divan2000.veila.client.render.fog;
+package su.divan2000.veila.client.simulation;
 
 import java.util.ArrayDeque;
 import java.util.Locale;

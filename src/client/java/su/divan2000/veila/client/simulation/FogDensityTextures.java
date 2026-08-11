@@ -1,6 +1,5 @@
-package su.divan2000.veila.client.render.fog;
+package su.divan2000.veila.client.simulation;
 
-import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL15;
@@ -8,7 +7,6 @@ import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
 
 import java.nio.ByteBuffer;
-import java.nio.FloatBuffer;
 
 public final class FogDensityTextures {
 

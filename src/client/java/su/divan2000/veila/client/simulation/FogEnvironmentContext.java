@@ -1,4 +1,4 @@
-package su.divan2000.veila.client.render.fog;
+package su.divan2000.veila.client.simulation;
 
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.util.Identifier;

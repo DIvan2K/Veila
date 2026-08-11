@@ -1,4 +1,4 @@
-package su.divan2000.veila.client.render.fog;
+package su.divan2000.veila.client.simulation;
 
 import su.divan2000.veila.client.gl.FullscreenQuad;
 import su.divan2000.veila.client.gl.GLProgram;

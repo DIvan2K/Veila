@@ -1,4 +1,4 @@
-package su.divan2000.veila.client.render.fog;
+package su.divan2000.veila.client.simulation;
 
 /**
  * Простой Perlin noise без зависимостей от Minecraft API.
